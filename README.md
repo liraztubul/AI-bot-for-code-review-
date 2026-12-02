@@ -1,28 +1,82 @@
-# AI Academic Code Review System 🤖💻
+# AI Code Review Bot
 
-An intelligent, automated code review platform designed for academic environments. This system streamlines the feedback loop between students and instructors by leveraging AI to analyze code submissions, interacting directly with users through a dedicated bot, and securely logging all activities in a central database.
+An AI code review bot in which **two AI agents review code against a ten-topic checklist and argue about their findings**. A human reviewer responds to the result, and the bot reviews again, scores the code, and states whether the code is acceptable after the author's changes.
 
-## 🚀 System Overview
-The core objective of this project is to automate and enhance the academic code review process. The system receives student code submissions, processes them through an AI reviewer bot, and delivers actionable feedback. 
+Final project, Braude College of Engineering
+**Advisor:** Natali Levi
+**Team:** Shon Verbitsky, Liraz Tubul
 
-## ✨ Key Features & Capabilities
-* **Automated Bot-User Interactions:** A seamless conversational interface where the AI bot communicates review comments, suggestions, and grading rubrics to the users.
-* **Database Integration:** Secure, persistent storage for user profiles, submission histories, and code review logs, ensuring data integrity and fast retrieval.
-* **Scalable Architectural Framework:** The system is built on a clearly defined set of functional requirements and a robust architecture, allowing for future expansion.
+---
 
-## 🏗️ System Architecture & Design
-A significant focus of this project was placed on System Design and software architecture. 
+## How it works
 
-Detailed architectural logic, including user-bot interaction flows and database schemas, were mapped out using **PlantUML**. You can view the architectural diagrams and workflow blueprints in the `/docs` folder.
+1. **Upload:** the reviewer provides the code (a local folder or a repository link).
+2. **Review:** two AI agents review each of the ten topics and write their findings, each with a file, a line and a severity level.
+3. **Argument:** the agents argue about each topic, until they agree or a round limit is reached.
+4. **Response:** the reviewer reads the results and adds a response and input.
+5. **Second review:** the bot reviews again, taking the reviewer's response and input into account.
+6. **Re-check:** after the author changes the code, the bot reviews the changed code and gives a score before and after.
 
-## 🛠️ Tech Stack
-* **Language:** (e.g., Python / JavaScript / Java - *Update this*)
-* **Database:** (e.g., PostgreSQL / MongoDB / MySQL - *Update this*)
-* **Architecture Modeling:** PlantUML
-* **AI/Bot Integration:** (Mention specific APIs or frameworks used, if any)
+## The ten review topics
 
-## 👥 Team & Collaboration
-This project was developed collaboratively, focusing heavily on architectural peer-reviews, logic validation, and robust system design. 
+| # | Topic | What is checked |
+|---|-------|-----------------|
+| 1 | Implementation | Does the change meet its goal, and can it be simpler? |
+| 2 | Logic errors and bugs | Inputs or events that could break the code |
+| 3 | Error handling and logging | Errors are handled, messages are clear, events are logged |
+| 4 | Usability and accessibility | The API or UI is intuitive, accessible and documented |
+| 5 | Ethics and morality | Privacy, bias and possible harm to users |
+| 6 | Testing and testability | The code is testable and the tests cover the change |
+| 7 | Dependencies | Documentation, configuration and effects on other parts |
+| 8 | Security and data privacy | Vulnerabilities, authentication, input validation, secrets |
+| 9 | Performance | Does the change hurt, or could it improve, performance? |
+| 10 | Readability | The code is easy to understand |
 
-* **Shon Verbitsky** - System Architecture, Database Integration, AI Logic
-* **[Partner's Name Here]** - (e.g., UI/UX, Bot Interactions, Backend - *Update this*)
+The topics follow the code review checklist of Michaela Greiler.
+
+## Project status
+
+Work in progress. This repository started from a basic code review system and is being extended.
+
+- [x] Load code from GitHub and review it with Gemini (from the base system)
+- [ ] Two agents that argue about each topic, with a round limit
+- [ ] Reviewer response and input, and a second review
+- [ ] Score per topic, before and after the author's changes
+- [ ] Review of the changed code only
+
+## Tech stack
+
+| Part | Technology |
+|------|------------|
+| Server | Node.js, Express |
+| Client | React, Vite |
+| Database | MongoDB |
+| AI | Google Gemini API |
+| Authentication | Clerk |
+
+This is the stack of the base system, and it may change as the project develops.
+
+## Getting started
+
+**Requirements:** Node.js, a MongoDB database, a Gemini API key, a GitHub token and Clerk keys.
+
+**Server**
+
+```bash
+cd server
+npm install
+copy .env.example .env
+node index.js
+```
+
+Fill in `.env` with your own keys before starting the server.
+
+**Client**
+
+```bash
+cd client
+npm install
+npm run dev
+```
+
+> Never commit the `.env` file. It is listed in `.gitignore`.
