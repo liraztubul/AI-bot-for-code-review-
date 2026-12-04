@@ -2,6 +2,7 @@ import React from 'react';
 import { CheckCircle2, Circle, Play, Loader2, FileCode2, Save } from 'lucide-react';
 import { motion } from 'framer-motion';
 import confettiModule from 'canvas-confetti';
+import { MAX_SCORE } from './workspaceConstants';
 
 // canvas-confetti's default export varies by bundler interop; normalize it.
 const confetti = confettiModule.default || confettiModule;
@@ -105,8 +106,8 @@ export default function Checklist({ items, onToggle, analysisResults = [], stude
   };
 
   const getScoreColor = (score) => {
-    if (score >= 8) return 'text-emerald-400 bg-emerald-900 border-emerald-500';
-    if (score >= 5) return 'text-yellow-400 bg-yellow-900 border-yellow-500';
+    if (score >= 4) return 'text-emerald-400 bg-emerald-900 border-emerald-500';
+    if (score >= 3) return 'text-yellow-400 bg-yellow-900 border-yellow-500';
     return 'text-red-400 bg-red-900 border-red-500';
   };
 
@@ -178,7 +179,7 @@ export default function Checklist({ items, onToggle, analysisResults = [], stude
                 </div>
                 {result && (
                   <span className={`px-2 py-0.5 rounded text-xs font-bold border ${isOverridden ? 'text-blue-400 bg-blue-900 border-blue-500' : getScoreColor(result.rating)}`}>
-                    {isOverridden ? '10 / 10 (Override)' : `${result.rating} / 10`}
+                    {isOverridden ? `${MAX_SCORE} / ${MAX_SCORE} (Override)` : `${result.rating} / ${MAX_SCORE}`}
                   </span>
                 )}
               </div>

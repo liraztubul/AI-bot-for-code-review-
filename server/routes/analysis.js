@@ -17,6 +17,7 @@ const { executeWithFallback } = require('../services/ai');
 const { getRepoContext, fetchRepoTree, toRawUrl, githubFetch } = require('../services/github');
 const rateLimit = require('../middleware/rateLimit');
 const { extractRequirementsText } = require('../services/requirements');
+const { rubricText } = require('../services/rubric');
 
 // File types worth sending to the model, and directories never worth sending.
 const CODE_EXTENSIONS = ['.js', '.jsx', '.ts', '.tsx', '.py', '.java', '.cpp', '.c', '.go', '.rb', '.php', '.html', '.css', '.json'];
@@ -124,16 +125,17 @@ router.post('/:projectId/analyze', aiLimiter, async (req, res) => {
 
     // 3. Prepare AI Prompt
     const prompt = `You are a strict technical code reviewer grading a student project.
-Analyze the following codebase and grade it strictly across exactly 12 categories:
-Security, Performance, Readability, Architecture, Testing, Error Handling, State Management, Accessibility, Documentation, Scalability, Best Practices, Reusability.
+Analyze the following codebase and grade it strictly across exactly 13 criteria.
 
-For each category, provide:
-1. rating: A score out of 10.
+${rubricText()}
+
+For each criterion, provide:
+1. rating: An integer score from 1 to 5 using the score scale above.
 2. reasoning: A harsh but fair explanation of why they lost points.
 3. offendingFile: The exact file path where the worst violation occurred. (Use null if no file applies).
 4. offendingLine: The line number of the worst violation. (Use null if no specific line applies).
 
-Return ONLY a valid JSON array of exactly 12 objects, each containing: category, rating, reasoning, offendingFile, offendingLine.
+Return ONLY a valid JSON array of exactly 13 objects, each containing: category (the exact criterion name), rating, reasoning, offendingFile, offendingLine.
 
 Codebase:
 ${fullCodebase.slice(0, 1000000)}

@@ -9,6 +9,7 @@
  */
 import * as pdfMakeModule from 'pdfmake/build/pdfmake';
 import * as pdfFontsModule from 'pdfmake/build/vfs_fonts';
+import { INITIAL_CHECKLIST, MAX_SCORE } from '../components/Workspace/workspaceConstants';
 
 const pdfMake = pdfMakeModule.default || pdfMakeModule;
 const pdfFonts = pdfFontsModule.default || pdfFontsModule;
@@ -24,7 +25,7 @@ export const generateAuditPDF = (projectData, groupName) => {
       { text: 'Detailed breakdown of AI findings vs. Student overrides', style: 'subheader' },
       
       { text: 'Checklist Progress', style: 'sectionHeader', margin: [0, 15, 0, 5] },
-      { text: `Items checked off by student: ${checkedCount} / 12`, margin: [0, 0, 0, 15] },
+      { text: `Items checked off by student: ${checkedCount} / ${INITIAL_CHECKLIST.length}`, margin: [0, 0, 0, 15] },
       
       { text: 'Identified Issues & Overrides', style: 'sectionHeader', margin: [0, 15, 0, 5] },
     ],
@@ -56,7 +57,7 @@ export const generateAuditPDF = (projectData, groupName) => {
         columns: [
           { text: result.category, style: 'categoryHeader', width: '*' },
           { 
-            text: isOverridden ? 'STUDENT OVERRIDE: False Positive' : `Score: ${result.rating} / 10`, 
+            text: isOverridden ? 'STUDENT OVERRIDE: False Positive' : `Score: ${result.rating} / ${MAX_SCORE}`,
             style: isOverridden ? 'overrideText' : 'scoreText',
             width: 'auto',
             alignment: 'right',
@@ -120,7 +121,7 @@ export const generateWorkspacePDF = (items, analysisResults, studentOverrides, p
       columns: [
         { text: item.category, style: 'categoryHeader', width: '*' },
         { 
-          text: result ? (isOverridden ? 'STUDENT OVERRIDE: False Positive' : `Score: ${result.rating} / 10`) : 'Not analyzed', 
+          text: result ? (isOverridden ? 'STUDENT OVERRIDE: False Positive' : `Score: ${result.rating} / ${MAX_SCORE}`) : 'Not analyzed',
           style: isOverridden ? 'overrideText' : 'scoreText',
           color: result ? undefined : 'gray',
           width: 'auto',
