@@ -18,6 +18,7 @@ const { getRepoContext, fetchRepoTree, toRawUrl, githubFetch } = require('../ser
 const rateLimit = require('../middleware/rateLimit');
 const { extractRequirementsText } = require('../services/requirements');
 const { rubricText } = require('../services/rubric');
+const { parseAiJson } = require('../services/aiJson');
 
 // File types worth sending to the model, and directories never worth sending.
 const CODE_EXTENSIONS = ['.js', '.jsx', '.ts', '.tsx', '.py', '.java', '.cpp', '.c', '.go', '.rb', '.php', '.html', '.css', '.json'];
@@ -71,21 +72,6 @@ async function fetchCodebaseText(ctx, files, { numbered }) {
     return `\n--- FILE: ${file.path} ---\n${body}\n`;
   }));
   return parts.join('');
-}
-
-/**
- * Gemini is asked to return raw JSON, but sometimes wraps it in a ```json fence.
- * Strip the fence, then parse — throwing a clean error the caller maps to a 502.
- */
-function parseAiJson(aiText) {
-  const cleaned = aiText.replace(/```json/g, '').replace(/```/g, '').trim();
-  try {
-    return JSON.parse(cleaned);
-  } catch (e) {
-    const err = new Error('AI returned malformed JSON');
-    err.code = 'AI_BAD_JSON';
-    throw err;
-  }
 }
 
 /** Maps known failure modes to a tidy HTTP response; returns true if it handled it. */
