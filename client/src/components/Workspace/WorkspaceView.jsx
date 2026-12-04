@@ -5,12 +5,22 @@ import CodeViewer from './CodeViewer';
 import AIChat from './AIChat';
 import Checklist from './Checklist';
 import RequirementsCheck from './RequirementsCheck';
-import { Layout, MessageSquare, CheckSquare, FileText, Code, Folder } from 'lucide-react';
+import SecondReview from './SecondReview';
+import { FEATURES } from '../../features';
+import { Layout, MessageSquare, CheckSquare, FileText, Code, Folder, FileCheck } from 'lucide-react';
+
+// Right-panel tabs; hidden features stay in the code but get no tab.
+const RIGHT_PANEL_TABS = [
+  { id: 'review', label: 'Review', icon: CheckSquare, active: 'text-emerald-500 border-b-2 border-emerald-500 bg-emerald-500/5', enabled: true },
+  { id: 'final', label: 'Final Review', icon: FileCheck, active: 'text-blue-500 border-b-2 border-blue-500 bg-blue-500/5', enabled: true },
+  { id: 'chat', label: 'Socratic AI', icon: MessageSquare, active: 'text-blue-500 border-b-2 border-blue-500 bg-blue-500/5', enabled: FEATURES.socraticChat },
+  { id: 'requirements', label: 'Requirements', icon: FileText, active: 'text-purple-500 border-b-2 border-purple-500 bg-purple-500/5', enabled: FEATURES.requirementsCheck },
+].filter(t => t.enabled);
 
 /**
  * The workspace layout. Three regions: file explorer, code viewer, and a right
- * panel that tabs between the Socratic AI chat, the scorecard checklist, and the
- * requirements check.
+ * panel that tabs between the two-agent review (with the reviewer's response),
+ * the final review, and any enabled extra features (see features.js).
  *
  * Two layouts share the same regions: desktop uses resizable side-by-side panels;
  * mobile (< md) shows one region at a time with a bottom tab bar. The print
@@ -20,7 +30,7 @@ import { Layout, MessageSquare, CheckSquare, FileText, Code, Folder } from 'luci
  * which right-panel tab and which mobile region is active.
  */
 export default function WorkspaceView(props) {
-  const [activeRightPanel, setActiveRightPanel] = useState('chat'); // 'chat' | 'checklist' | 'requirements'
+  const [activeRightPanel, setActiveRightPanel] = useState('review'); // see RIGHT_PANEL_TABS
   const [activeMobileTab, setActiveMobileTab] = useState('explorer'); // 'explorer' | 'code' | 'panel'
 
   // Selecting a file should also surface the code region on mobile (where only
@@ -28,6 +38,11 @@ export default function WorkspaceView(props) {
   const handleFileSelectOverride = (file, line, triggerAIChat) => {
     props.handleFileSelect(file, line, triggerAIChat);
     setActiveMobileTab('code');
+  };
+
+  // After a successful second review, show its result.
+  const handleSubmitResponse = async (general) => {
+    if (await props.runSecondReview(general)) setActiveRightPanel('final');
   };
 
   const renderFileExplorer = () => (
@@ -64,31 +79,20 @@ export default function WorkspaceView(props) {
   const renderRightPanel = () => (
     <div className="flex flex-col h-full bg-card relative shadow-xl">
       <div className="flex border-b border-border bg-background/50 overflow-x-auto print:hidden shrink-0">
-        <button
-          className={`flex-1 py-3 px-2 font-medium text-xs flex flex-col items-center justify-center gap-1 transition-colors ${activeRightPanel === 'chat' ? 'text-blue-500 border-b-2 border-blue-500 bg-blue-500/5' : 'text-muted-foreground hover:text-foreground'}`}
-          onClick={() => setActiveRightPanel('chat')}
-        >
-          <MessageSquare className="w-4 h-4" />
-          Socratic AI
-        </button>
-        <button
-          className={`flex-1 py-3 px-2 font-medium text-xs flex flex-col items-center justify-center gap-1 transition-colors ${activeRightPanel === 'checklist' ? 'text-emerald-500 border-b-2 border-emerald-500 bg-emerald-500/5' : 'text-muted-foreground hover:text-foreground'}`}
-          onClick={() => setActiveRightPanel('checklist')}
-        >
-          <CheckSquare className="w-4 h-4" />
-          Framework
-        </button>
-        <button
-          className={`flex-1 py-3 px-2 font-medium text-xs flex flex-col items-center justify-center gap-1 transition-colors ${activeRightPanel === 'requirements' ? 'text-purple-500 border-b-2 border-purple-500 bg-purple-500/5' : 'text-muted-foreground hover:text-foreground'}`}
-          onClick={() => setActiveRightPanel('requirements')}
-        >
-          <FileText className="w-4 h-4" />
-          Requirements
-        </button>
+        {RIGHT_PANEL_TABS.map(({ id, label, icon: Icon, active }) => (
+          <button
+            key={id}
+            className={`flex-1 py-3 px-2 font-medium text-xs flex flex-col items-center justify-center gap-1 transition-colors ${activeRightPanel === id ? active : 'text-muted-foreground hover:text-foreground'}`}
+            onClick={() => setActiveRightPanel(id)}
+          >
+            <Icon className="w-4 h-4" />
+            {label}
+          </button>
+        ))}
       </div>
 
       <div className="flex-1 overflow-hidden relative">
-        {activeRightPanel === 'chat' && (
+        {FEATURES.socraticChat && activeRightPanel === 'chat' && (
           <AIChat
             messages={props.chatMessages}
             onSendMessage={props.handleSendMessage}
@@ -97,7 +101,7 @@ export default function WorkspaceView(props) {
             isLoading={props.isChatLoading}
           />
         )}
-        {activeRightPanel === 'checklist' && (
+        {activeRightPanel === 'review' && (
           <Checklist
             items={props.checklist}
             onToggle={props.toggleChecklistCategory}
@@ -109,9 +113,20 @@ export default function WorkspaceView(props) {
             runAnalysis={props.runAnalysis}
             onFileSelect={handleFileSelectOverride}
             projectName={props.project?.groupName || props.project?.name || props.projectId}
+            reviewerResponse={props.reviewerResponse}
+            isRunningSecondReview={props.isRunningSecondReview}
+            onSubmitResponse={handleSubmitResponse}
           />
         )}
-        {activeRightPanel === 'requirements' && (
+        {activeRightPanel === 'final' && (
+          <SecondReview
+            secondReview={props.secondReview}
+            reviewerResponse={props.reviewerResponse}
+            isRunning={props.isRunningSecondReview}
+            onViewCode={(file, line) => handleFileSelectOverride({ path: file }, line, false)}
+          />
+        )}
+        {FEATURES.requirementsCheck && activeRightPanel === 'requirements' && (
           <RequirementsCheck
             key={props.project?._id || 'loading'}
             projectId={props.projectId}

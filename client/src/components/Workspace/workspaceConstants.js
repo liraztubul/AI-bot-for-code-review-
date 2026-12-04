@@ -22,3 +22,19 @@ export const INITIAL_CHECKLIST = [
 
 // Scores are on a 1-5 scale (server/services/rubric.js).
 export const MAX_SCORE = 5;
+
+// Display names of the two review agents (server/services/agents.js).
+export const AGENT_LABELS = { agent1: 'Strict Reviewer', agent2: 'Skeptic' };
+
+// Builds the per-criterion part of the reviewer's response from the checklist notes
+// and the "false detection" marks, as { [criterion]: text }.
+export function buildPerCriterionInput(overrides = {}) {
+  const perCriterion = {};
+  for (const [category, o] of Object.entries(overrides)) {
+    const parts = [];
+    if (o?.isNonIssue) parts.push('I mark the AI findings for this criterion as a false detection.');
+    if (o?.comment?.trim()) parts.push(o.comment.trim());
+    if (parts.length) perCriterion[category] = parts.join(' ');
+  }
+  return perCriterion;
+}

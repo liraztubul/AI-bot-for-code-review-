@@ -58,7 +58,7 @@ export const fileContentUrl = (projectId, path) =>
   `${API_BASE_URL}/api/projects/${projectId}/github/file?path=${encodeURIComponent(path)}`;
 
 export const api = {
-  // --- Open (student) endpoints -------------------------------------------
+  // --- Open (no login) endpoints ------------------------------------------
   uploadProject: (formData) => requestJson('/api/projects/upload', { method: 'POST', body: formData }),
   getProject: (id) => requestJson(`/api/projects/${id}`),
   updateProject: (id, data) => requestJson(`/api/projects/${id}`, { method: 'PATCH', body: data }),
@@ -68,6 +68,8 @@ export const api = {
   sendChat: (id, payload) => requestJson(`/api/projects/${id}/chat`, { method: 'POST', body: payload }),
   analyze: (id) => requestJson(`/api/projects/${id}/analyze`, { method: 'POST' }),
   checkRequirements: (id) => requestJson(`/api/projects/${id}/check-requirements`, { method: 'POST' }),
+  // body: { general?: string, perCriterion?: { [criterion]: string } }
+  secondReview: (id, body) => requestJson(`/api/projects/${id}/second-review`, { method: 'POST', body }),
 
   /**
    * Fetches a file's text. "Not found" is a normal outcome here (the AI may cite

@@ -2,6 +2,7 @@ import { useParams } from 'react-router-dom';
 import useFileViewer from './useFileViewer';
 import useChat from './useChat';
 import useProjectReview from './useProjectReview';
+import { FEATURES } from '../../features';
 
 /**
  * Composition root for the workspace.
@@ -20,7 +21,8 @@ export default function useWorkspace() {
 
   const fileViewer = useFileViewer(projectId);
   const review = useProjectReview(projectId);
-  const chat = useChat(projectId, {
+  // A null projectId keeps the hidden chat idle (no history load, no welcome message).
+  const chat = useChat(FEATURES.socraticChat ? projectId : null, {
     activeFile: fileViewer.activeFile,
     selectedLine: fileViewer.selectedLine,
   });
@@ -39,6 +41,10 @@ export default function useWorkspace() {
     toggleChecklistCategory: review.toggleChecklistCategory,
     markAsNonIssue: review.markAsNonIssue,
     saveChecklistComment: review.saveChecklistComment,
+    reviewerResponse: review.reviewerResponse,
+    secondReview: review.secondReview,
+    isRunningSecondReview: review.isRunningSecondReview,
+    runSecondReview: review.runSecondReview,
 
     // File viewer
     activeFile: fileViewer.activeFile,

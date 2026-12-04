@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import { api, API_BASE_URL } from '../../services/api';
 import { getRepoName } from '../../utils/github';
-import { INITIAL_CHECKLIST } from './workspaceConstants';
+import { INITIAL_CHECKLIST, buildPerCriterionInput } from './workspaceConstants';
 
 /**
  * Owns the review-session state for one project: the project metadata, the file
@@ -23,6 +23,9 @@ export default function useProjectReview(projectId) {
   const [studentOverrides, setStudentOverrides] = useState({});
   const [checklist, setChecklist] = useState(INITIAL_CHECKLIST);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [reviewerResponse, setReviewerResponse] = useState(null);
+  const [secondReview, setSecondReview] = useState(null);
+  const [isRunningSecondReview, setIsRunningSecondReview] = useState(false);
 
   // --- Initial load: file tree + project (independent so one failing is OK) ---
   useEffect(() => {
@@ -39,6 +42,8 @@ export default function useProjectReview(projectId) {
         setProject({ ...data, groupName: getRepoName(data.githubUrl) });
         if (data.analysisResults) setAnalysisResults(data.analysisResults);
         if (data.studentOverrides) setStudentOverrides(data.studentOverrides);
+        setReviewerResponse(data.reviewerResponse ?? null);
+        setSecondReview(data.secondReview ?? null);
         if (data.checkedChecklistIds) {
           setChecklist(prev => prev.map(item => ({
             ...item,
@@ -70,6 +75,9 @@ export default function useProjectReview(projectId) {
       // Keep the scorecard and requirements result live too (previously missed,
       // so an analysis run elsewhere didn't show up in an open workspace).
       if (data.analysisResults) setAnalysisResults(data.analysisResults);
+      // The server always sends the full project; a new first review resets these to null.
+      if ('reviewerResponse' in data) setReviewerResponse(data.reviewerResponse);
+      if ('secondReview' in data) setSecondReview(data.secondReview);
       setProject(prev => (prev ? { ...prev, ...data, groupName: prev.groupName } : prev));
     });
 
@@ -128,6 +136,8 @@ export default function useProjectReview(projectId) {
     try {
       const results = await api.analyze(projectId);
       setAnalysisResults(results);
+      setReviewerResponse(null);
+      setSecondReview(null);
     } catch (err) {
       console.error('Analysis failed:', err);
       alert(`Analysis failed: ${err.message || 'Unknown error'}`);
@@ -135,6 +145,25 @@ export default function useProjectReview(projectId) {
       setIsAnalyzing(false);
     }
   }, [projectId]);
+
+  // Sends the general response + per-criterion notes; resolves true on success.
+  const runSecondReview = useCallback(async (general) => {
+    if (!projectId) return false;
+    const body = { general: general || '', perCriterion: buildPerCriterionInput(studentOverrides) };
+    setIsRunningSecondReview(true);
+    try {
+      const result = await api.secondReview(projectId, body);
+      setReviewerResponse({ general: body.general.trim(), perCriterion: body.perCriterion });
+      setSecondReview(result);
+      return true;
+    } catch (err) {
+      console.error('Second review failed:', err);
+      alert(`Second review failed: ${err.message || 'Unknown error'}`);
+      return false;
+    } finally {
+      setIsRunningSecondReview(false);
+    }
+  }, [projectId, studentOverrides]);
 
   return {
     project,
@@ -144,6 +173,10 @@ export default function useProjectReview(projectId) {
     studentOverrides,
     isAnalyzing,
     runAnalysis,
+    reviewerResponse,
+    secondReview,
+    isRunningSecondReview,
+    runSecondReview,
     toggleChecklistCategory,
     markAsNonIssue,
     saveChecklistComment,

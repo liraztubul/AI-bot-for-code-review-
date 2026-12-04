@@ -1,7 +1,7 @@
 /**
  * Client-side PDF export (pdfmake) for the two reports:
- *   - generateAuditPDF      : the lecturer's audit report (AI findings vs. overrides)
- *   - generateWorkspacePDF  : the student's scorecard (checklist + scores)
+ *   - generateAuditPDF      : the audit report (AI findings vs. reviewer overrides)
+ *   - generateWorkspacePDF  : the review scorecard (checklist + scores)
  *
  * The import/vfs dance below normalizes pdfmake + its bundled fonts across the
  * different ways bundlers expose their default vs. namespace exports; without
@@ -22,10 +22,10 @@ export const generateAuditPDF = (projectData, groupName) => {
   const docDefinition = {
     content: [
       { text: `Audit Report: ${groupName}`, style: 'header' },
-      { text: 'Detailed breakdown of AI findings vs. Student overrides', style: 'subheader' },
+      { text: 'Detailed breakdown of AI findings vs. reviewer overrides', style: 'subheader' },
       
       { text: 'Checklist Progress', style: 'sectionHeader', margin: [0, 15, 0, 5] },
-      { text: `Items checked off by student: ${checkedCount} / ${INITIAL_CHECKLIST.length}`, margin: [0, 0, 0, 15] },
+      { text: `Items checked off by reviewer: ${checkedCount} / ${INITIAL_CHECKLIST.length}`, margin: [0, 0, 0, 15] },
       
       { text: 'Identified Issues & Overrides', style: 'sectionHeader', margin: [0, 15, 0, 5] },
     ],
@@ -57,7 +57,7 @@ export const generateAuditPDF = (projectData, groupName) => {
         columns: [
           { text: result.category, style: 'categoryHeader', width: '*' },
           { 
-            text: isOverridden ? 'STUDENT OVERRIDE: False Positive' : `Score: ${result.rating} / ${MAX_SCORE}`,
+            text: isOverridden ? 'REVIEWER OVERRIDE: False Positive' : `Score: ${result.rating} / ${MAX_SCORE}`,
             style: isOverridden ? 'overrideText' : 'scoreText',
             width: 'auto',
             alignment: 'right',
@@ -72,7 +72,7 @@ export const generateAuditPDF = (projectData, groupName) => {
       });
 
       if (comment) {
-        docDefinition.content.push({ text: 'Student Comment:', style: 'commentHeader' });
+        docDefinition.content.push({ text: 'Reviewer Comment:', style: 'commentHeader' });
         docDefinition.content.push({ text: comment, style: 'commentText' });
       }
       
@@ -89,7 +89,7 @@ export const generateWorkspacePDF = (items, analysisResults, studentOverrides, p
   
   const docDefinition = {
     content: [
-      { text: `Socratic Scorecard: ${projectName || 'Project'}`, style: 'header' },
+      { text: `Two-Agent Review: ${projectName || 'Project'}`, style: 'header' },
       { text: 'Review Progress', style: 'sectionHeader', margin: [0, 15, 0, 5] },
       { text: `Items checked off: ${completedCount} / ${items.length}`, margin: [0, 0, 0, 15] },
       
@@ -121,7 +121,7 @@ export const generateWorkspacePDF = (items, analysisResults, studentOverrides, p
       columns: [
         { text: item.category, style: 'categoryHeader', width: '*' },
         { 
-          text: result ? (isOverridden ? 'STUDENT OVERRIDE: False Positive' : `Score: ${result.rating} / ${MAX_SCORE}`) : 'Not analyzed',
+          text: result ? (isOverridden ? 'REVIEWER OVERRIDE: False Positive' : `Score: ${result.rating} / ${MAX_SCORE}`) : 'Not analyzed',
           style: isOverridden ? 'overrideText' : 'scoreText',
           color: result ? undefined : 'gray',
           width: 'auto',
@@ -139,7 +139,7 @@ export const generateWorkspacePDF = (items, analysisResults, studentOverrides, p
     }
 
     if (comment) {
-      docDefinition.content.push({ text: 'Student Comment:', style: 'commentHeader' });
+      docDefinition.content.push({ text: 'Reviewer Comment:', style: 'commentHeader' });
       docDefinition.content.push({ text: comment, style: 'commentText' });
     }
     

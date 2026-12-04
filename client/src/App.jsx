@@ -13,11 +13,12 @@ const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
 
 /**
  * App shell: wraps everything in Clerk auth + the router, renders the persistent
- * header (title + theme toggle), and defines the four routes:
- *   /                      login / role select
- *   /upload                student project upload
+ * header (title + theme toggle), and defines the routes:
+ *   /                      start a review (GitHub URL)
+ *   /upload                same form (old link)
  *   /workspace/:projectId  the review workspace
- *   /dashboard             lecturer dashboard
+ *   /login, /dashboard     login + lecturer dashboard: hidden in the code review bot
+ *                          prototype (not linked anywhere), kept reachable by URL
  *
  * Routes aren't guarded on the client — the dashboard's data API enforces the
  * lecturer allowlist server-side, so a non-lecturer simply sees no data.
@@ -47,7 +48,7 @@ function App() {
         <div className="h-screen w-screen overflow-hidden bg-background text-foreground flex flex-col transition-colors duration-300 print:h-auto print:overflow-visible">
           <header className="border-b border-border p-4 flex justify-between items-center bg-card shrink-0 print:hidden transition-colors duration-300">
             <h1 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-emerald-400">
-              Reviewly - Socratic Code Review
+              Reviewly - Code Review Bot
             </h1>
             <button 
               onClick={toggleTheme} 
@@ -60,7 +61,8 @@ function App() {
           <main className="flex-1 flex overflow-hidden print:overflow-visible">
             <Suspense fallback={<div className="flex-1 bg-background" />}>
               <Routes>
-                <Route path="/" element={<LoginContainer />} />
+                <Route path="/" element={<ProjectUploadContainer />} />
+                <Route path="/login" element={<LoginContainer />} />
                 <Route path="/upload" element={<ProjectUploadContainer />} />
                 <Route path="/workspace/:projectId" element={<WorkspaceContainer />} />
                 <Route path="/dashboard" element={<LecturerDashboardContainer />} />
