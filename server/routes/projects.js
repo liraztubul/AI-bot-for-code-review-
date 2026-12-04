@@ -34,24 +34,26 @@ const upload = multer({ storage });   //feeding the rulebook to multer
 router.post('/upload', upload.single('requirementsDoc'), async (req, res) => {
   try {
     const { githubUrl } = req.body;   //the github url
-    const file = req.file;  // object that contains info about the file multer saved
+    const file = req.file;  // object that contains info about the file multer saved (optional)
 
-    if (!githubUrl || !file) {
-      return res.status(400).json({ error: 'GitHub URL and Requirements Document are required.' });
+    if (!githubUrl) {
+      return res.status(400).json({ error: 'GitHub URL is required.' });
     }
 
     let requirementsText = '';
-    try {
-      requirementsText = await extractRequirementsText(file.path, file.originalname);
-    } catch (readErr) {
-      console.warn('Could not read requirements file as text:', readErr.message);
-      return res.status(400).json({ error: readErr.message || 'Could not read requirements file.' });
+    if (file) {
+      try {
+        requirementsText = await extractRequirementsText(file.path, file.originalname);
+      } catch (readErr) {
+        console.warn('Could not read requirements file as text:', readErr.message);
+        return res.status(400).json({ error: readErr.message || 'Could not read requirements file.' });
+      }
     }
 
     const newProject = new Project({  //blueprint for mongoose for a projct
       githubUrl,
-      requirementsFileName: file.originalname,
-      requirementsFilePath: file.path,
+      requirementsFileName: file ? file.originalname : undefined,
+      requirementsFilePath: file ? file.path : undefined,
       requirementsText,
     });
 

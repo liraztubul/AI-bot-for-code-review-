@@ -1,7 +1,7 @@
 /**
  * Analysis routes — the two AI-powered audits.
  *
- *  - POST /:projectId/analyze            -> 12-category "Socratic scorecard"
+ *  - POST /:projectId/analyze            -> two-agent review over 13 criteria (services/review.js)
  *  - POST /:projectId/check-requirements -> compliance vs. the requirements doc
  *
  * Both pull the repo's code via the shared GitHub service (so branch/subpath are
@@ -17,8 +17,10 @@ const { executeWithFallback } = require('../services/ai');
 const { getRepoContext, fetchRepoTree, toRawUrl, githubFetch } = require('../services/github');
 const rateLimit = require('../middleware/rateLimit');
 const { extractRequirementsText } = require('../services/requirements');
-const { rubricText } = require('../services/rubric');
 const { parseAiJson } = require('../services/aiJson');
+const { runReview, buildSnippets } = require('../services/review');
+const { normalizeReviewerInput, runSecondReview } = require('../services/secondReview');
+const { CRITERIA_NAMES } = require('../services/rubric');
 
 // File types worth sending to the model, and directories never worth sending.
 const CODE_EXTENSIONS = ['.js', '.jsx', '.ts', '.tsx', '.py', '.java', '.cpp', '.c', '.go', '.rb', '.php', '.html', '.css', '.json'];
@@ -56,22 +58,28 @@ function selectCodeFiles(flatTree, ctx, limit) {
   return files.slice(0, limit);
 }
 
+/** Fetches the selected files concurrently; files that fail to download are skipped. */
+async function fetchCodeFiles(ctx, files) {
+  const fetched = await Promise.all(files.map(async (file) => {
+    const fileRes = await githubFetch(toRawUrl(ctx, file.path));
+    if (!fileRes.ok) return null;
+    return { path: file.path, content: await fileRes.text() };
+  }));
+  return fetched.filter(Boolean);
+}
+
 /**
- * Fetches the selected files concurrently and concatenates them into one
- * labelled blob for the prompt. `numbered` prefixes each line with its number
- * so the model can cite exact line numbers in its findings.
+ * Concatenates the fetched files into one labelled blob for the prompt.
+ * `numbered` prefixes each line with its number so the model can cite lines.
  */
 async function fetchCodebaseText(ctx, files, { numbered }) {
-  const parts = await Promise.all(files.map(async (file) => {
-    const fileRes = await githubFetch(toRawUrl(ctx, file.path));
-    if (!fileRes.ok) return '';
-    const code = await fileRes.text();
+  const fetched = await fetchCodeFiles(ctx, files);
+  return fetched.map(({ path, content }) => {
     const body = numbered
-      ? code.split('\n').map((line, i) => `${i + 1}: ${line}`).join('\n')
-      : code;
-    return `\n--- FILE: ${file.path} ---\n${body}\n`;
-  }));
-  return parts.join('');
+      ? content.split('\n').map((line, i) => `${i + 1}: ${line}`).join('\n')
+      : content;
+    return `\n--- FILE: ${path} ---\n${body}\n`;
+  }).join('');
 }
 
 /** Maps known failure modes to a tidy HTTP response; returns true if it handled it. */
@@ -92,7 +100,7 @@ function handleAiError(res, error, fallbackMsg) {
   return true;
 }
 
-// API Endpoint to run deep analysis
+// API Endpoint to run the two-agent review (first review)
 router.post('/:projectId/analyze', aiLimiter, async (req, res) => {
   try {
     const project = await Project.findById(req.params.projectId);
@@ -103,42 +111,20 @@ router.post('/:projectId/analyze', aiLimiter, async (req, res) => {
     if (!ctx) return res.status(400).json({ error: 'Invalid GitHub URL' });
 
     const tree = await fetchRepoTree(ctx);
-    // Filter to code files only
-    // Analyze more files to get a comprehensive view
-    const files = selectCodeFiles(tree, ctx, 100); // broad view of the project
-    // 2. Fetch code for these files concurrently for better performance
-    const fullCodebase = await fetchCodebaseText(ctx, files, { numbered: true });
+    const files = selectCodeFiles(tree, ctx, 100); // broad view; review.js caps the chars per agent
+    // 2. Fetch code for these files concurrently
+    const codeFiles = await fetchCodeFiles(ctx, files);
+    if (!codeFiles.length) return res.status(400).json({ error: 'No reviewable code files found in this repository.' });
 
-    // 3. Prepare AI Prompt
-    const prompt = `You are a strict technical code reviewer grading a student project.
-Analyze the following codebase and grade it strictly across exactly 13 criteria.
+    // 3. Two agents review, then argue (max 3 rounds)
+    const startedAt = new Date();
+    const { results: analysisResults, meta } = await runReview(codeFiles, { label: `project ${project._id}` });
 
-${rubricText()}
-
-For each criterion, provide:
-1. rating: An integer score from 1 to 5 using the score scale above.
-2. reasoning: A harsh but fair explanation of why they lost points.
-3. offendingFile: The exact file path where the worst violation occurred. (Use null if no file applies).
-4. offendingLine: The line number of the worst violation. (Use null if no specific line applies).
-
-Return ONLY a valid JSON array of exactly 13 objects, each containing: category (the exact criterion name), rating, reasoning, offendingFile, offendingLine.
-
-Codebase:
-${fullCodebase.slice(0, 1000000)}
-`;
-
-    // 4. Run AI Analysis
-    const aiText = await executeWithFallback(async (genAI) => {
-      const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
-      const result = await model.generateContent(prompt);
-      return result.response.text();
-    });
-
-    // Clean up markdown formatting if returned
-    const analysisResults = parseAiJson(aiText);
-
-    // 5. Save results to DB
+    // 4. Save results to DB; a new first review invalidates the old reviewer response and second review
     project.analysisResults = analysisResults;
+    project.argumentLog = { ...meta, startedAt, finishedAt: new Date() };
+    project.reviewerResponse = null;
+    project.secondReview = null;
     await project.save();
 
     // Push the fresh scorecard to everyone viewing this project + the dashboard.
@@ -152,6 +138,59 @@ ${fullCodebase.slice(0, 1000000)}
   } catch (error) {
     console.error('Error analyzing project:', error);
     handleAiError(res, error, 'Failed to analyze project');
+  }
+});
+
+// API Endpoint for the second review: takes the human reviewer's response into account
+// Body: { general?: string, perCriterion?: { [criterion]: string } } (at least one non-empty)
+router.post('/:projectId/second-review', aiLimiter, async (req, res) => {
+  try {
+    const project = await Project.findById(req.params.projectId);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+
+    const firstReview = project.analysisResults || [];
+    if (firstReview.length !== CRITERIA_NAMES.length || !firstReview.every(r => r.status)) {
+      return res.status(400).json({ error: 'Run the two-agent review first.' });
+    }
+
+    const input = normalizeReviewerInput(req.body);
+    if (!input) {
+      return res.status(400).json({ error: 'Write a response: a general comment or at least one note on a criterion.' });
+    }
+
+    // Save the reviewer's text first so it is not lost if the AI call fails
+    project.reviewerResponse = { ...input, submittedAt: new Date() };
+    project.secondReview = null;
+    await project.save();
+
+    // Only the files the findings cite are fetched again (GitHub only, no extra Gemini calls)
+    let snippets = '(Code snippets unavailable.)';
+    try {
+      const ctx = await getRepoContext(project.githubUrl);
+      const cited = [...new Set(firstReview.flatMap(r => (r.findings || []).map(f => f.file)).filter(Boolean))];
+      if (ctx && cited.length) {
+        const codeFiles = await fetchCodeFiles(ctx, cited.map(path => ({ path })));
+        snippets = buildSnippets(codeFiles, [firstReview], new Set(CRITERIA_NAMES));
+      }
+    } catch (err) {
+      console.warn('Second review: could not fetch code snippets:', err.message);
+    }
+
+    const startedAt = new Date();
+    const result = await runSecondReview(firstReview, input, snippets);
+    project.secondReview = { ...result, startedAt, finishedAt: new Date() };
+    await project.save();
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`project_${project._id}`).emit('projectUpdated', project);
+      io.to('lecturers').emit('projectUpdated', project);
+    }
+
+    res.json(project.secondReview);
+  } catch (error) {
+    console.error('Error running second review:', error);
+    handleAiError(res, error, 'Failed to run the second review');
   }
 });
 

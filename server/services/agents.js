@@ -313,21 +313,30 @@ async function runAgent(agentConfig, code, previousFindings = null) {
     };
   }
 
+  const { data, geminiCalls } = await requestJson(agentConfig, prompt, parsed => normalizeOutput(parsed, agentConfig, previousFindings));
+  return {
+    agentId: agentConfig.id,
+    criteria: data,
+    meta: { geminiCalls, promptChars: prompt.length, mock: false }
+  };
+}
+
+/**
+ * One Gemini request with strict-JSON parsing + validation, retried once on malformed output.
+ * `role` = { id, systemInstruction, temperature }; `normalize` throws AI_BAD_JSON on invalid data.
+ */
+async function requestJson(role, prompt, normalize) {
   let geminiCalls = 0;
   for (let attempt = 1; attempt <= 2; attempt++) {
     geminiCalls++;
-    const aiText = await callGemini(agentConfig, prompt);
+    const aiText = await callGemini(role, prompt);
     try {
-      return {
-        agentId: agentConfig.id,
-        criteria: normalizeOutput(parseAiJson(aiText), agentConfig, previousFindings),
-        meta: { geminiCalls, promptChars: prompt.length, mock: false }
-      };
+      return { data: normalize(parseAiJson(aiText)), geminiCalls };
     } catch (err) {
       if (err.code !== 'AI_BAD_JSON' || attempt === 2) throw err;
-      console.warn(`[agents] ${agentConfig.id} returned malformed JSON (${err.message}); retrying once.`);
+      console.warn(`[agents] ${role.id} returned malformed JSON (${err.message}); retrying once.`);
     }
   }
 }
 
-module.exports = { AGENTS, MAX_CODE_CHARS_PER_AGENT, isMockAi, runAgent };
+module.exports = { AGENTS, MAX_CODE_CHARS_PER_AGENT, SHARED_RULES, isMockAi, runAgent, requestJson, badOutput, clampRating };

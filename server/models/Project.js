@@ -13,16 +13,17 @@ const ProjectSchema = new mongoose.Schema({
     required: true,
   },
   // Original filename of the uploaded requirements document (for display only).
+  // Optional: the code review bot prototype accepts a GitHub URL alone.
   requirementsFileName: {
     type: String,
-    required: true,
+    required: false,
   },
   // Where the uploaded file landed on disk. Kept for backwards compatibility and
   // as the source for `requirementsText`; see `requirementsText` for why we no
   // longer rely on the file being present at check time.
   requirementsFilePath: {
     type: String,
-    required: true,
+    required: false,
   },
   // The requirements text captured at upload time and stored *in the database*.
   // Disk storage is ephemeral on most hosts (a redeploy/restart wipes /uploads),
@@ -36,11 +37,27 @@ const ProjectSchema = new mongoose.Schema({
     type: Date,
     default: Date.now,
   },
-  // AI scorecard: an array of 12 category results ({ category, rating, reasoning,
-  // offendingFile, offendingLine }). Empty until "Run AI Analysis" is used.
+  // Two-agent review: 13 criterion results ({ category, rating 1-5, reasoning, offendingFile,
+  // offendingLine, severity, status, scores, findings, rounds }). Empty until "Run AI Analysis".
   analysisResults: {
     type: Array,
     default: []
+  },
+  // Summary of the last argument run (rounds, Gemini calls, chars sent, agreed counts, timing).
+  // The per-criterion argument itself lives in analysisResults[i].rounds.
+  argumentLog: {
+    type: Object,
+    default: null
+  },
+  // The human reviewer's response to the first review: { general, perCriterion, submittedAt }.
+  reviewerResponse: {
+    type: Object,
+    default: null
+  },
+  // Result of the second review, which takes reviewerResponse into account.
+  secondReview: {
+    type: Object,
+    default: null
   },
   // Result of auditing the codebase against the requirements doc. Null until run.
   requirementsCheckResults: {
