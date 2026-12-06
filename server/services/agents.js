@@ -14,7 +14,7 @@ const { executeWithFallback } = require('./ai');
 const { parseAiJson } = require('./aiJson');
 const { CRITERIA, CRITERIA_NAMES, SEVERITY_LEVELS, normalizeCriterionName, rubricText } = require('./rubric');
 
-const MODEL_NAME = 'gemini-2.5-flash';
+const MODEL_NAME = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const MAX_CODE_CHARS_PER_AGENT = parseInt(process.env.MAX_CODE_CHARS_PER_AGENT, 10) || 200000;
 
 const isMockAi = () => process.env.MOCK_AI === '1';
@@ -231,57 +231,112 @@ function mockFinding(agent, criterionIdx, k, files) {
   };
 }
 
-function mockInitial(agent, code) {
-  const files = mockFiles(code);
-  const criteria = CRITERIA_NAMES.map((name, i) => {
+const acceptAll = (agent, theirs) => theirs.findings.map(f => ({ findingId: f.id, decision: 'accept', reason: `[mock ${agent.id}] Confirmed in the code.` }));
+const rejectAll = (agent, theirs) => theirs.findings.map(f => ({ findingId: f.id, decision: 'reject', reason: `[mock ${agent.id}] The cited code does not show this problem; false alarm.` }));
+const keepOwn = (mine) => mine.findings.map(f => ({ ...f }));
+const at = (files, idx, line) => {
+  const file = files[idx % files.length];
+  return { file: file.path, line: Math.min(line, file.maxLine) };
+};
+
+// Generic behaviour: independent review, then accept everything and converge on the lower rating.
+const GENERIC_SCENARIO = {
+  initial(agent, files, i, name) {
     const base = 2 + ((i * 7) % 4);
     const rating = agent.id === 'agent1' ? base : Math.min(5, base + (i % 2));
     const count = Math.max(0, (agent.id === 'agent1' ? 4 : 3) - rating);
-    return {
-      category: name,
-      rating,
-      reasoning: `[mock ${agent.id}] ${rating >= 4 ? 'Only minor issues found' : 'Several issues found'} for ${name.toLowerCase()}.`,
-      findings: Array.from({ length: count }, (_, k) => mockFinding(agent, i, k + (agent.id === 'agent1' ? 0 : 1), files))
-    };
+    return { rating, findings: Array.from({ length: count }, (_, k) => mockFinding(agent, i, k + (agent.id === 'agent1' ? 0 : 1), files)), note: `${rating >= 4 ? 'Only minor issues' : 'Several issues'} for ${name.toLowerCase()}.` };
+  },
+  argue(agent, round, mine, theirs) {
+    return { rating: Math.min(mine.rating, theirs.rating), agree: true, responses: acceptAll(agent, theirs), findings: keepOwn(mine) };
+  }
+};
+
+/**
+ * Criteria with a fixed story, each exercising one rule of the argument loop:
+ *  - Implementation: a disputed finding keeps the criterion open in round 2; resolved in round 3.
+ *  - Error handling: agent1 concedes (drops its finding) but both leave agree=false -> still agreed.
+ *  - Bugs and errors: both 5, no findings, agree flags false -> agreed (nothing to dispute).
+ *  - Performance: 4 vs 5, no findings -> agreed, final rating rounded down to 4.
+ *  - Security: finding disputed every round although both set agree=true -> not_agreed.
+ *  - Ethics and transparency: real disagreement (2 vs 5) -> not_agreed, final rating 3.
+ *  - Readability: both agents report the same file+line, and the same file-less issue -> merged.
+ */
+const MOCK_SCENARIOS = {
+  'Implementation': {
+    initial: (agent, files) => agent.id === 'agent1'
+      ? { rating: 2, findings: [
+          { ...at(files, 0, 4), severity: 'high', description: 'The empty-input case is not handled, so the main feature fails on valid input.' },
+          { ...at(files, 1, 9), severity: 'medium', description: 'One required option is only partly implemented.' }] }
+      : { rating: 3, findings: [{ ...at(files, 0, 12), severity: 'medium', description: 'A documented option is read but never applied.' }] },
+    argue: (agent, round, mine, theirs) => agent.id === 'agent1'
+      ? { rating: 2, agree: round >= 3, responses: acceptAll(agent, theirs), findings: keepOwn(mine) }
+      : { rating: 3, agree: round >= 3, findings: keepOwn(mine),
+          responses: round >= 3 ? acceptAll(agent, theirs) : theirs.findings.map((f, k) => (k === 0 ? rejectAll(agent, { findings: [f] })[0] : acceptAll(agent, { findings: [f] })[0])) }
+  },
+  'Error handling': {
+    initial: (agent, files) => agent.id === 'agent1'
+      ? { rating: 3, findings: [{ ...at(files, 0, 7), severity: 'low', description: 'The error from this call is ignored.' }] }
+      : { rating: 4, findings: [] },
+    argue: (agent, round, mine, theirs) => agent.id === 'agent1'
+      ? { rating: 4, agree: false, responses: acceptAll(agent, theirs), findings: [] }
+      : { rating: 4, agree: false, responses: rejectAll(agent, theirs), findings: keepOwn(mine) }
+  },
+  'Bugs and errors': {
+    initial: () => ({ rating: 5, findings: [] }),
+    argue: () => ({ rating: 5, agree: false, responses: [], findings: [] })
+  },
+  'Performance': {
+    initial: (agent) => ({ rating: agent.id === 'agent1' ? 4 : 5, findings: [] }),
+    argue: (agent, round, mine) => ({ rating: mine.rating, agree: true, responses: [], findings: [] })
+  },
+  'Security': {
+    initial: (agent, files) => agent.id === 'agent1'
+      ? { rating: 2, findings: [{ ...at(files, 1, 3), severity: 'high', description: 'A value from the request is used without validation.' }] }
+      : { rating: 3, findings: [] },
+    argue: (agent, round, mine, theirs) => agent.id === 'agent1'
+      ? { rating: 2, agree: true, responses: acceptAll(agent, theirs), findings: keepOwn(mine) }
+      : { rating: 3, agree: true, responses: rejectAll(agent, theirs), findings: keepOwn(mine) }
+  },
+  'Ethics and transparency': {
+    initial: (agent, files) => agent.id === 'agent1'
+      ? { rating: 2, findings: [{ ...at(files, 0, 15), severity: 'medium', description: 'Request details are logged without telling users.' }] }
+      : { rating: 5, findings: [] },
+    argue: (agent, round, mine, theirs) => agent.id === 'agent1'
+      ? { rating: 2, agree: false, responses: acceptAll(agent, theirs), findings: keepOwn(mine) }
+      : { rating: 5, agree: false, responses: rejectAll(agent, theirs), findings: keepOwn(mine) }
+  },
+  'Readability': {
+    initial: (agent, files) => agent.id === 'agent1'
+      ? { rating: 3, findings: [
+          { ...at(files, 0, 6), severity: 'medium', description: 'Names like x and tmp hide what these values are for.' },
+          { file: null, line: null, severity: 'low', description: 'No consistent code style is enforced (no linter config).' }] }
+      : { rating: 3, findings: [
+          { ...at(files, 0, 6), severity: 'high', description: 'This block is hard to follow because of its variable names.' },
+          { file: null, line: null, severity: 'low', description: 'no consistent code style is enforced - no linter config' }] },
+    argue: (agent, round, mine, theirs) => ({ rating: 3, agree: true, responses: acceptAll(agent, theirs), findings: keepOwn(mine) })
+  }
+};
+
+function mockInitial(agent, code) {
+  const files = mockFiles(code);
+  const criteria = CRITERIA_NAMES.map((name, i) => {
+    const scenario = MOCK_SCENARIOS[name] || GENERIC_SCENARIO;
+    const { rating, findings, note } = scenario.initial(agent, files, i, name);
+    return { category: name, rating, reasoning: `[mock ${agent.id}] ${note || `Rated ${rating} for ${name.toLowerCase()}.`}`, findings };
   });
   return { criteria };
 }
 
-// Deterministic convergence so the UI shows every state: most criteria agree in
-// round 2 or 3, and criteria 5 and 10 ("Bugs and errors", "Ethics and transparency") never agree.
 function mockArgument(agent, code, previousFindings) {
   const { round, own, other } = previousFindings;
-  const files = mockFiles(code);
-  const criteria = CRITERIA_NAMES.map((name, i) => {
-    const mine = own.find(c => c.category === name);
-    const theirs = other.find(c => c.category === name);
-    const stubborn = i % 5 === 4;
-    const agree = !stubborn && round >= (i % 2 === 0 ? 2 : 3);
-    const rating = agree ? Math.round((mine.rating + theirs.rating) / 2) : mine.rating;
-
-    const responses = theirs.findings.map((f, k) => {
-      const reject = !agree && (agent.id === 'agent2' ? k === 0 : stubborn);
-      return {
-        findingId: f.id,
-        decision: reject ? 'reject' : 'accept',
-        reason: reject
-          ? `[mock ${agent.id}] The cited line does not show this problem; it looks like a false alarm.`
-          : `[mock ${agent.id}] Confirmed in the code.`
-      };
-    });
-
-    const findings = mine.findings.map(f => ({ ...f }));
-    if (agent.id === 'agent2' && round === 2 && i % 3 === 0) {
-      findings.push({ ...mockFinding(agent, i, 4, files), description: `[mock agent2] ${name}: an issue the other reviewer missed in this file.` });
-    }
-
+  const criteria = CRITERIA_NAMES.map(name => {
+    const scenario = MOCK_SCENARIOS[name] || GENERIC_SCENARIO;
+    const next = scenario.argue(agent, round, own.find(c => c.category === name), other.find(c => c.category === name));
     return {
       category: name,
-      rating,
-      reasoning: `[mock ${agent.id}] Round ${round}: ${agree ? 'I now agree with the other reviewer.' : 'I still stand by my position.'}`,
-      agree,
-      responses,
-      findings
+      reasoning: `[mock ${agent.id}] Round ${round}: ${next.agree ? 'I agree with the other reviewer.' : 'I keep my position.'}`,
+      ...next
     };
   });
   return { criteria };
