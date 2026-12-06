@@ -19,6 +19,8 @@ Final project, Braude College of Engineering
 
 The bot only reviews the code. It never changes it.
 
+This is the full design. Not every step is built yet; see [Project status](#project-status).
+
 ## The 13 review criteria
 
 | # | Criterion | What is checked |
@@ -43,11 +45,27 @@ The criteria follow the code review checklist of Michaela Greiler, as adapted in
 
 Work in progress. This repository started from a basic code review system and is being extended.
 
-- [x] Load code from GitHub and review it with Gemini (from the base system)
-- [ ] Two agents that argue about each criterion, with a limit of 3 rounds
-- [ ] Reviewer response and input, and a second review
-- [ ] Score per criterion and for the whole code, before and after the author's changes
+Built:
+
+- [x] Load code from a GitHub link (a whole repository or one folder on a branch)
+- [x] Two AI agents review the code against the 13 criteria; every finding has a file, a line and a severity
+- [x] The agents argue about each criterion for up to 3 rounds; a criterion they do not agree on is marked "not agreed" and both positions and scores are kept
+- [x] A score from 1 to 5 per criterion, based on a written rubric
+- [x] Duplicate findings from the two agents are merged into one
+- [x] Reviewer response (a general text and notes per criterion) and a second review with a final summary and an overall score
+- [x] Web interface: the review per criterion with the agents' argument, the response box and the final review
+- [x] A mock mode (`MOCK_AI=1`) that works without Gemini, and a command-line script to run a review
+
+Not built yet:
+
+- [ ] Score before and after the author's changes
 - [ ] Review of the changed code only
+- [ ] Upload of a local folder
+- [ ] Splitting very large code into parts (large repositories are cut; see [Known limitations](#known-limitations))
+
+The Socratic chat, the requirements check and the lecturer dashboard from the base system are still in the code but hidden from the interface.
+
+The exact data the server sends to the client is described in [CONTRACT.md](CONTRACT.md).
 
 ## Tech stack
 
@@ -74,7 +92,28 @@ copy .env.example .env
 node index.js
 ```
 
-Fill in `.env` with your own keys before starting the server.
+Fill in `.env` with your own values before starting the server:
+
+| Variable | What it is for |
+|----------|----------------|
+| `MONGODB_URI` | MongoDB connection string. |
+| `PORT` | Server port (default 5000). |
+| `CLIENT_URL` | Address(es) of the client, comma-separated, allowed by CORS (default `http://localhost:5173`). |
+| `CLERK_SECRET_KEY` | Clerk server key. Clerk's server library also reads `CLERK_PUBLISHABLE_KEY`. |
+| `ADMIN_EMAIL` | First lecturer allowed into the lecturer dashboard (hidden for now). |
+| `GEMINI_API_KEY` | One Gemini API key. |
+| `GEMINI_API_KEYS` | Several Gemini keys, comma-separated, for failover. **If you use only one key, leave `GEMINI_API_KEYS` empty** and put the key in `GEMINI_API_KEY`: when `GEMINI_API_KEYS` has any value, the server uses it and ignores `GEMINI_API_KEY`, so the placeholder from `.env.example` would be used as keys. |
+| `GEMINI_MODEL` | Gemini model for the review agents and the second review. Empty means `gemini-3.5-flash-lite`. |
+| `GITHUB_TOKEN` | Optional. Raises GitHub's rate limit for reading repositories. |
+| `MOCK_AI` | Set to `1` to use built-in fake AI answers instead of Gemini (no key or quota needed; GitHub and MongoDB are still used). Leave it out for real reviews. |
+| `MAX_CODE_CHARS_PER_AGENT` | Optional. How many characters of code each agent receives (default 200000). |
+
+To start the server in mock mode from PowerShell:
+
+```powershell
+cd server
+$env:MOCK_AI="1"; node index.js
+```
 
 **Client**
 
@@ -84,4 +123,32 @@ npm install
 npm run dev
 ```
 
+The client reads `VITE_API_URL` (the server address, default `http://localhost:5000`) and `VITE_CLERK_PUBLISHABLE_KEY` from `client/.env`.
+
 > Never commit the `.env` file. It is listed in `.gitignore`.
+
+## Try a review from the command line
+
+`server/scripts/try-review.js` runs the two-agent review, and optionally the second review, on a GitHub repository and prints a table per criterion. It does not need MongoDB or the client. Run it from the `server` folder so it reads `server/.env`:
+
+```powershell
+cd server
+$env:MOCK_AI="1"; node scripts/try-review.js https://github.com/user/repo
+node scripts/try-review.js https://github.com/user/repo --response "Tests were out of scope" --note "Testing=Not required" --out result.json
+```
+
+| Option | Meaning |
+|--------|---------|
+| `--response "<text>"` | General reviewer response; runs the second review. |
+| `--note "<Criterion>=<text>"` | A note on one criterion; can be repeated; runs the second review. |
+| `--max-files <n>` | How many files to review (default 100, as in the web app). |
+| `--out <file>` | Writes the full result as JSON to this file. |
+
+> Without `MOCK_AI=1` the script makes real Gemini calls: usually 4 to 6 for the review (only 2 if the agents agree on everything in the first round, and one more for every malformed AI answer), plus 1 or 2 for the second review.
+
+## Known limitations
+
+- **Large repositories are cut.** Only the first 100 code files are used. Each agent receives at most 200,000 characters of code (`MAX_CODE_CHARS_PER_AGENT`), and anything after that is cut off, sometimes in the middle of a file. Other file types (for example Markdown or C#) and paths containing `node_modules`, `dist` or `build` are skipped. Splitting large code into parts is not built yet.
+- **Only GitHub links.** Code can only be loaded from GitHub; local folder upload is not built yet.
+- **Review quality is not validated yet.** The agents' findings and scores have not been compared with reviews written by people.
+- **Gemini free-tier limits.** A real review makes several Gemini calls in a row, so it can take minutes and quickly uses up a free-tier quota. When a key is rate-limited or Gemini is unavailable, the server stops using that key for one hour; with a single key, AI requests fail during that hour. The server also limits AI requests to 40 per 15 minutes per network address.

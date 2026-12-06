@@ -53,19 +53,26 @@ export function CodeLink({ file, line, onViewCode }) {
 /**
  * One finding. `raisedBy` / `otherDecision` (from the server's final merge) are
  * shown when present: who reported it and whether the other agent accepted it.
+ * raisedBy is an array (both agents when they reported the same issue); older
+ * results stored a single agent id string.
  */
 export function FindingItem({ finding, onViewCode }) {
-  const other = finding.raisedBy === 'agent1' ? 'agent2' : 'agent1';
+  const raisedBy = Array.isArray(finding.raisedBy) ? finding.raisedBy : (finding.raisedBy ? [finding.raisedBy] : []);
+  const byBoth = raisedBy.length > 1;
+  const other = raisedBy[0] === 'agent1' ? 'agent2' : 'agent1';
   return (
     <li className="text-xs border border-border rounded-md p-2 bg-background/50 space-y-1">
       <div className="flex flex-wrap items-center gap-2">
         <SeverityBadge severity={finding.severity} />
         <CodeLink file={finding.file} line={finding.line} onViewCode={onViewCode} />
       </div>
-      <p className="text-foreground leading-relaxed">{finding.description}</p>
-      {finding.raisedBy && (
+      <p className="text-foreground leading-relaxed whitespace-pre-line">{finding.description}</p>
+      {byBoth && (
+        <p className="text-[11px] text-emerald-400">Raised by both agents</p>
+      )}
+      {raisedBy.length === 1 && (
         <p className="text-[11px] text-muted-foreground flex items-center gap-1 flex-wrap">
-          Raised by {AGENT_LABELS[finding.raisedBy]}
+          Raised by {AGENT_LABELS[raisedBy[0]]}
           {finding.otherDecision === 'accept' && <span className="inline-flex items-center gap-0.5 text-emerald-400"><Check className="w-3 h-3" />{AGENT_LABELS[other]} accepts</span>}
           {finding.otherDecision === 'reject' && <span className="inline-flex items-center gap-0.5 text-orange-400"><X className="w-3 h-3" />{AGENT_LABELS[other]} rejects</span>}
           {!finding.otherDecision && <span>· not judged by {AGENT_LABELS[other]}</span>}
