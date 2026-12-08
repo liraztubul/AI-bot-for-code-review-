@@ -3,6 +3,19 @@ import { ChevronDown, ChevronRight, Check, X } from 'lucide-react';
 import { AGENT_LABELS } from './workspaceConstants';
 import { ScoreBadge, SeverityBadge, CodeLink } from './ReviewParts';
 
+const DECISION_LABELS = { accept: 'Accepts', reject: 'Rejects', reject_ignored: 'Rejects without evidence' };
+
+/** Second review: the code an agent cited to reject or drop a finding. */
+function Evidence({ evidence, onViewCode }) {
+  if (!evidence?.file) return null;
+  return (
+    <span className="text-muted-foreground">
+      {' '}— evidence: <CodeLink file={evidence.file} line={evidence.line} onViewCode={onViewCode} />
+      {evidence.quote && <code className="ml-1 text-foreground">{evidence.quote}</code>}
+    </span>
+  );
+}
+
 /** One agent's position in one round: score, agreement, reasoning, findings and responses. */
 function AgentPosition({ agentId, position, isArgumentRound, findingText, onViewCode }) {
   if (!position) return null;
@@ -20,6 +33,10 @@ function AgentPosition({ agentId, position, isArgumentRound, findingText, onView
         </div>
       </div>
       {position.reasoning && <p className="text-xs text-muted-foreground leading-relaxed">{position.reasoning}</p>}
+      {/* Second review only: how the human reviewer's input affected this agent */}
+      {position.reviewerInputUse && !/^\s*no input\.?\s*$/i.test(position.reviewerInputUse) && (
+        <p className="text-xs text-blue-300 italic leading-relaxed">Reviewer input: {position.reviewerInputUse}</p>
+      )}
 
       {position.responses?.length > 0 && (
         <ul className="space-y-1">
@@ -30,11 +47,28 @@ function AgentPosition({ agentId, position, isArgumentRound, findingText, onView
                 : <X className="w-3 h-3 mt-0.5 shrink-0 text-orange-400" />}
               <span>
                 <span className={r.decision === 'accept' ? 'text-emerald-400' : 'text-orange-400'}>
-                  {r.decision === 'accept' ? 'Accepts' : 'Rejects'}
+                  {DECISION_LABELS[r.decision] || 'Rejects'}
                 </span>{' '}
                 <span className="text-foreground">"{findingText(r.findingId)}"</span>
                 {r.reason && <span className="text-muted-foreground"> — {r.reason}</span>}
+                <Evidence evidence={r.codeEvidence} onViewCode={onViewCode} />
+                {r.decision === 'reject_ignored' && <span className="text-orange-300"> (ignored: {r.ignoredBecause})</span>}
               </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {/* Second review only: own findings the agent tried to drop */}
+      {position.dropped?.length > 0 && (
+        <ul className="space-y-1">
+          {position.dropped.map(d => (
+            <li key={d.findingId} className="text-[11px] leading-relaxed">
+              <span className={d.accepted ? 'text-slate-300' : 'text-orange-400'}>{d.accepted ? 'Drops' : 'Tried to drop'}</span>{' '}
+              <span className="text-foreground">"{d.description}"</span>
+              {d.reason && <span className="text-muted-foreground"> — {d.reason}</span>}
+              <Evidence evidence={d.codeEvidence} onViewCode={onViewCode} />
+              {!d.accepted && <span className="text-orange-300"> (kept: {d.ignoredBecause})</span>}
             </li>
           ))}
         </ul>
@@ -47,6 +81,7 @@ function AgentPosition({ agentId, position, isArgumentRound, findingText, onView
               <div className="flex items-center gap-1.5 flex-wrap">
                 <SeverityBadge severity={f.severity} />
                 <CodeLink file={f.file} line={f.line} onViewCode={onViewCode} />
+                {f.keptWithoutEvidence && <span className="text-[10px] text-orange-300">kept: dropped without code evidence</span>}
               </div>
               <p className="text-foreground mt-0.5">{f.description}</p>
             </li>

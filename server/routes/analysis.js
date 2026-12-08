@@ -15,11 +15,11 @@ const router = express.Router();
 const Project = require('../models/Project');
 const { executeWithFallback } = require('../services/ai');
 const { getRepoContext, fetchRepoTree } = require('../services/github');
-const { selectCodeFiles, fetchCodeFiles } = require('../services/codeFiles');
+const { selectCodeFiles, fetchCodeFiles, loadCodeFiles } = require('../services/codeFiles');
 const rateLimit = require('../middleware/rateLimit');
 const { extractRequirementsText } = require('../services/requirements');
 const { parseAiJson } = require('../services/aiJson');
-const { runReview, buildSnippets } = require('../services/review');
+const { runReview } = require('../services/review');
 const { normalizeReviewerInput, runSecondReview } = require('../services/secondReview');
 const { CRITERIA_NAMES } = require('../services/rubric');
 
@@ -47,6 +47,19 @@ async function fetchCodebaseText(ctx, files, { numbered }) {
   }).join('');
 }
 
+/**
+ * Resolves the repo and downloads the code files to review (same selection for
+ * the first and the second review). Returns { codeFiles, skippedFiles } or { status, error }.
+ */
+async function loadReviewFiles(githubUrl) {
+  const ctx = await getRepoContext(githubUrl);
+  if (!ctx) return { status: 400, error: 'Invalid GitHub URL' };
+  // At most 100 files, in priority order; review.js then fits whole files into the size limit
+  const { codeFiles, skippedFiles } = await loadCodeFiles(ctx, await fetchRepoTree(ctx), 100);
+  if (!codeFiles.length) return { status: 400, error: 'No reviewable code files found in this repository.' };
+  return { codeFiles, skippedFiles };
+}
+
 /** Maps known failure modes to a tidy HTTP response; returns true if it handled it. */
 function handleAiError(res, error, fallbackMsg) {
   if (error.code === 'AI_BAD_JSON') {
@@ -71,19 +84,14 @@ router.post('/:projectId/analyze', aiLimiter, async (req, res) => {
     const project = await Project.findById(req.params.projectId);
     if (!project) return res.status(404).json({ error: 'Project not found' });
 
-    // 1. Get default branch & tree
-    const ctx = await getRepoContext(project.githubUrl);
-    if (!ctx) return res.status(400).json({ error: 'Invalid GitHub URL' });
-
-    const tree = await fetchRepoTree(ctx);
-    const files = selectCodeFiles(tree, ctx, 100); // broad view; review.js caps the chars per agent
-    // 2. Fetch code for these files concurrently
-    const codeFiles = await fetchCodeFiles(ctx, files);
-    if (!codeFiles.length) return res.status(400).json({ error: 'No reviewable code files found in this repository.' });
+    // 1-2. Resolve the repo and download the code files
+    const loaded = await loadReviewFiles(project.githubUrl);
+    if (loaded.error) return res.status(loaded.status).json({ error: loaded.error });
+    const { codeFiles, skippedFiles } = loaded;
 
     // 3. Two agents review, then argue (max 3 rounds)
     const startedAt = new Date();
-    const { results: analysisResults, meta } = await runReview(codeFiles, { label: `project ${project._id}` });
+    const { results: analysisResults, meta } = await runReview(codeFiles, { label: `project ${project._id}`, skippedFiles });
 
     // 4. Save results to DB; a new first review invalidates the old reviewer response and second review
     project.analysisResults = analysisResults;
@@ -99,14 +107,16 @@ router.post('/:projectId/analyze', aiLimiter, async (req, res) => {
       io.to('lecturers').emit('projectUpdated', project);
     }
 
-    res.json(analysisResults);
+    // argumentLog carries filesIncluded / filesTotal / skippedFiles / truncated
+    res.json({ analysisResults, argumentLog: project.argumentLog });
   } catch (error) {
     console.error('Error analyzing project:', error);
     handleAiError(res, error, 'Failed to analyze project');
   }
 });
 
-// API Endpoint for the second review: takes the human reviewer's response into account
+// API Endpoint for the second review: the same two agents review again, taking the human
+// reviewer's response into account, and argue again (services/secondReview.js)
 // Body: { general?: string, perCriterion?: { [criterion]: string } } (at least one non-empty)
 router.post('/:projectId/second-review', aiLimiter, async (req, res) => {
   try {
@@ -128,21 +138,12 @@ router.post('/:projectId/second-review', aiLimiter, async (req, res) => {
     project.secondReview = null;
     await project.save();
 
-    // Only the files the findings cite are fetched again (GitHub only, no extra Gemini calls)
-    let snippets = '(Code snippets unavailable.)';
-    try {
-      const ctx = await getRepoContext(project.githubUrl);
-      const cited = [...new Set(firstReview.flatMap(r => (r.findings || []).map(f => f.file)).filter(Boolean))];
-      if (ctx && cited.length) {
-        const codeFiles = await fetchCodeFiles(ctx, cited.map(path => ({ path })));
-        snippets = buildSnippets(codeFiles, [firstReview], new Set(CRITERIA_NAMES));
-      }
-    } catch (err) {
-      console.warn('Second review: could not fetch code snippets:', err.message);
-    }
+    // The agents review the full code again (same file selection and size cap as the first review)
+    const loaded = await loadReviewFiles(project.githubUrl);
+    if (loaded.error) return res.status(loaded.status).json({ error: loaded.error });
 
     const startedAt = new Date();
-    const result = await runSecondReview(firstReview, input, snippets);
+    const result = await runSecondReview(firstReview, input, loaded.codeFiles, { label: `project ${project._id} second review`, skippedFiles: loaded.skippedFiles });
     project.secondReview = { ...result, startedAt, finishedAt: new Date() };
     await project.save();
 

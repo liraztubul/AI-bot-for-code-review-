@@ -20,6 +20,7 @@ export default function useProjectReview(projectId) {
   const [project, setProject] = useState(null);
   const [fileTree, setFileTree] = useState([]);
   const [analysisResults, setAnalysisResults] = useState([]);
+  const [argumentLog, setArgumentLog] = useState(null); // first-review meta (which files were reviewed)
   const [studentOverrides, setStudentOverrides] = useState({});
   const [checklist, setChecklist] = useState(INITIAL_CHECKLIST);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -41,6 +42,7 @@ export default function useProjectReview(projectId) {
         if (cancelled || !data) return;
         setProject({ ...data, groupName: getRepoName(data.githubUrl) });
         if (data.analysisResults) setAnalysisResults(data.analysisResults);
+        setArgumentLog(data.argumentLog ?? null);
         if (data.studentOverrides) setStudentOverrides(data.studentOverrides);
         setReviewerResponse(data.reviewerResponse ?? null);
         setSecondReview(data.secondReview ?? null);
@@ -75,6 +77,7 @@ export default function useProjectReview(projectId) {
       // Keep the scorecard and requirements result live too (previously missed,
       // so an analysis run elsewhere didn't show up in an open workspace).
       if (data.analysisResults) setAnalysisResults(data.analysisResults);
+      if ('argumentLog' in data) setArgumentLog(data.argumentLog);
       // The server always sends the full project; a new first review resets these to null.
       if ('reviewerResponse' in data) setReviewerResponse(data.reviewerResponse);
       if ('secondReview' in data) setSecondReview(data.secondReview);
@@ -134,8 +137,10 @@ export default function useProjectReview(projectId) {
     if (!projectId) return;
     setIsAnalyzing(true);
     try {
-      const results = await api.analyze(projectId);
-      setAnalysisResults(results);
+      // { analysisResults, argumentLog }; older servers returned the bare array
+      const data = await api.analyze(projectId);
+      setAnalysisResults(Array.isArray(data) ? data : data.analysisResults);
+      setArgumentLog(Array.isArray(data) ? null : data.argumentLog);
       setReviewerResponse(null);
       setSecondReview(null);
     } catch (err) {
@@ -169,6 +174,7 @@ export default function useProjectReview(projectId) {
     project,
     fileTree,
     analysisResults,
+    argumentLog,
     checklist,
     studentOverrides,
     isAnalyzing,

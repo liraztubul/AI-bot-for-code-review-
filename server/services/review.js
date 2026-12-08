@@ -13,12 +13,12 @@
  * (nothing to argue about); in later rounds no finding is kept by its author
  * while the other agent rejects it. The loop stops early when every criterion is
  * agreed; whatever is still open after MAX_ROUNDS is "not_agreed", with both
- * positions and scores kept.
+ * positions and scores kept; its final rating is the lower of the two scores.
  *
  * Agents run sequentially (not in parallel) to stay gentle on the Gemini quota:
  * 2 calls in round 1, 2 per argument round, so 2-6 calls per review (+1 per JSON retry).
  */
-const { AGENTS, runAgent, MAX_CODE_CHARS_PER_AGENT, isMockAi } = require('./agents');
+const { AGENTS, runAgent, MAX_CODE_CHARS_PER_AGENT, isMockAi, indexCode, findingKey, normalizePath, normalizeText } = require('./agents');
 const { CRITERIA_NAMES, SEVERITY_LEVELS } = require('./rubric');
 
 const MAX_ROUNDS = 3;
@@ -29,11 +29,33 @@ const MAX_SNIPPET_CHARS = 40000;
 const numberLines = (text) => text.split('\n').map((line, i) => `${i + 1}: ${line}`).join('\n');
 
 // Same "--- FILE: path ---" + "N: line" format the route used, so agents can cite lines.
+const fileBlock = (f) => `\n--- FILE: ${f.path} ---\n${numberLines(f.content)}\n`;
 function buildCodebaseText(files) {
-  return files.map(f => `\n--- FILE: ${f.path} ---\n${numberLines(f.content)}\n`).join('');
+  return files.map(fileBlock).join('');
 }
 
-const normalizePath = (p) => String(p).replace(/^\.?\//, '');
+/**
+ * Fits whole files into maxChars, in the given (priority) order. A file is never cut:
+ * one that does not fit is skipped and the next ones are still tried.
+ * Returns { included, skipped: [{ path, reason: 'size_limit', chars }], codebase }.
+ */
+function packFiles(files, maxChars) {
+  const included = [];
+  const skipped = [];
+  const blocks = [];
+  let total = 0;
+  for (const f of files) {
+    const block = fileBlock(f);
+    if (total + block.length <= maxChars) {
+      included.push(f);
+      blocks.push(block);
+      total += block.length;
+    } else {
+      skipped.push({ path: f.path, reason: 'size_limit', chars: block.length });
+    }
+  }
+  return { included, skipped, codebase: blocks.join('') };
+}
 
 /**
  * Collects the lines around every finding of the still-open criteria, merges
@@ -101,14 +123,6 @@ function isAgreed(a, b, round) {
   return disputedFindings(a, b).length === 0;
 }
 
-const normalizeText = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-
-// Same file + line, or (without a file/line) the same normalized description, is the same issue.
-function findingKey(f) {
-  if (f.file && f.line) return `loc:${normalizePath(f.file)}:${f.line}`;
-  return `text:${f.file ? normalizePath(f.file) : ''}:${normalizeText(f.description)}`;
-}
-
 /**
  * Merges duplicate findings from the two agents into one. raisedBy lists every
  * agent that reported it; the merged finding takes the highest severity, keeps
@@ -172,7 +186,8 @@ function buildResult(entry) {
 
   return {
     category: entry.name,
-    rating: Math.floor((a.rating + b.rating) / 2), // round down when the agents differ (4 and 5 -> 4)
+    // agreed: average rounded down (4 and 5 -> 4); not_agreed: the lower score (conservative)
+    rating: entry.status === 'not_agreed' ? Math.min(a.rating, b.rating) : Math.floor((a.rating + b.rating) / 2),
     reasoning: `${AGENTS.agent1.name}: ${a.reasoning}\n${AGENTS.agent2.name}: ${b.reasoning}`,
     offendingFile: worstWithFile ? worstWithFile.file : null,
     offendingLine: worstWithFile ? worstWithFile.line : null,
@@ -188,11 +203,24 @@ function buildResult(entry) {
  * Runs the full two-agent review.
  *
  * @param {Array<{path: string, content: string}>} files  Code files, paths relative to the review root.
- * @param {{label?: string}} [opts]  Label used in the log line (e.g. the project id).
+ * @param {{label?: string, reviewContext?: object, skippedFiles?: object[]}} [opts]  label: used in the log line (e.g. the project id).
+ *        reviewContext: second review only ({ firstReview, reviewerInput }), passed to every agent call.
+ *        skippedFiles: files already left out before the review ([{ path, reason }], see codeFiles.loadCodeFiles).
  * @returns {Promise<{results: object[], meta: object}>}  results = 13 items in rubric order.
  */
-async function runReview(files, { label = 'review' } = {}) {
-  const codebase = buildCodebaseText(files);
+async function runReview(files, { label = 'review', reviewContext = null, skippedFiles = [] } = {}) {
+  // Whole files only, in the given priority order, up to the per-agent size limit.
+  const packed = packFiles(files, MAX_CODE_CHARS_PER_AGENT);
+  if (!packed.included.length) {
+    const err = new Error(`No code file fits the review size limit of ${MAX_CODE_CHARS_PER_AGENT} characters (MAX_CODE_CHARS_PER_AGENT), so nothing could be reviewed.`);
+    err.status = 400;
+    throw err;
+  }
+  const codebase = packed.codebase;
+  files = packed.included;
+  const allSkipped = [...packed.skipped, ...skippedFiles];
+  // Second review: the agents' code evidence is checked against the code they were given.
+  const ctx = reviewContext ? { ...reviewContext, codeIndex: indexCode(codebase) } : null;
   const stats = { geminiCalls: 0, promptChars: 0 };
   const track = (res) => {
     stats.geminiCalls += res.meta.geminiCalls;
@@ -200,8 +228,8 @@ async function runReview(files, { label = 'review' } = {}) {
     return res.criteria;
   };
 
-  let p1 = track(await runAgent(AGENTS.agent1, codebase));
-  let p2 = track(await runAgent(AGENTS.agent2, codebase));
+  let p1 = track(await runAgent(AGENTS.agent1, codebase, null, ctx));
+  let p2 = track(await runAgent(AGENTS.agent2, codebase, null, ctx));
 
   const entries = CRITERIA_NAMES.map(name => {
     const a = pick(p1, name);
@@ -215,8 +243,8 @@ async function runReview(files, { label = 'review' } = {}) {
     const open = new Set(entries.filter(e => !e.status).map(e => e.name));
     const snippets = buildSnippets(files, [p1, p2], open);
 
-    const n1 = track(await runAgent(AGENTS.agent1, snippets, { round, own: p1, other: p2, otherName: AGENTS.agent2.name }));
-    const n2 = track(await runAgent(AGENTS.agent2, snippets, { round, own: p2, other: p1, otherName: AGENTS.agent1.name }));
+    const n1 = track(await runAgent(AGENTS.agent1, snippets, { round, own: p1, other: p2, otherName: AGENTS.agent2.name }, ctx));
+    const n2 = track(await runAgent(AGENTS.agent2, snippets, { round, own: p2, other: p1, otherName: AGENTS.agent1.name }, ctx));
 
     for (const e of entries) {
       if (e.status) continue; // agreed earlier: frozen
@@ -234,17 +262,21 @@ async function runReview(files, { label = 'review' } = {}) {
   const meta = {
     rounds: round,
     geminiCalls: stats.geminiCalls,
-    codeChars: Math.min(codebase.length, MAX_CODE_CHARS_PER_AGENT),
+    codeChars: codebase.length,
     promptChars: stats.promptChars,
     files: files.length,
+    filesIncluded: files.length,
+    filesTotal: files.length + allSkipped.length,
+    skippedFiles: allSkipped,
+    truncated: allSkipped.length > 0,
     mock: isMockAi(),
     agreed: results.filter(r => r.status === 'agreed').length,
     notAgreed: results.filter(r => r.status === 'not_agreed').length
   };
 
-  console.log(`[review] ${label}: ${meta.files} files, ${meta.codeChars} code chars per agent, ${meta.promptChars} prompt chars total, ${meta.rounds} rounds, ${meta.geminiCalls} Gemini calls${meta.mock ? ' (MOCK_AI)' : ''}, agreed ${meta.agreed}/${results.length}`);
+  console.log(`[review] ${label}: ${meta.filesIncluded}/${meta.filesTotal} files${meta.truncated ? ` (${allSkipped.length} NOT reviewed)` : ''}, ${meta.codeChars} code chars per agent, ${meta.promptChars} prompt chars total, ${meta.rounds} rounds, ${meta.geminiCalls} Gemini calls${meta.mock ? ' (MOCK_AI)' : ''}, agreed ${meta.agreed}/${results.length}`);
 
   return { results, meta };
 }
 
-module.exports = { MAX_ROUNDS, runReview, buildCodebaseText, buildSnippets, isAgreed, mergeFindings };
+module.exports = { MAX_ROUNDS, runReview, buildCodebaseText, packFiles, buildSnippets, isAgreed, mergeFindings };

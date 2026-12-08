@@ -3,7 +3,7 @@ import { CheckCircle2, Circle, Play, Loader2, FileCode2, Save } from 'lucide-rea
 import { motion } from 'framer-motion';
 import confettiModule from 'canvas-confetti';
 import { MAX_SCORE, AGENT_LABELS, buildPerCriterionInput } from './workspaceConstants';
-import { ScoreBadge, StatusBadge, SeverityBadge, FindingItem } from './ReviewParts';
+import { ScoreBadge, StatusBadge, SeverityBadge, FindingItem, SkippedFilesNotice } from './ReviewParts';
 import ArgumentRounds from './ArgumentRounds';
 import ReviewerResponse from './ReviewerResponse';
 
@@ -72,7 +72,7 @@ const ChecklistComment = ({ initialValue, onSave }) => {
  *
  * Presentational: all state/actions come from props (the useProjectReview hook).
  */
-export default function Checklist({ items, onToggle, analysisResults = [], studentOverrides = {}, markAsNonIssue, saveChecklistComment, isAnalyzing, runAnalysis, onFileSelect, projectName, reviewerResponse, isRunningSecondReview, onSubmitResponse }) {
+export default function Checklist({ items, onToggle, analysisResults = [], argumentLog = null, studentOverrides = {}, markAsNonIssue, saveChecklistComment, isAnalyzing, runAnalysis, onFileSelect, projectName, reviewerResponse, isRunningSecondReview, onSubmitResponse }) {
   const completedCount = items.filter(i => i.checked).length;
   const progress = (completedCount / items.length) * 100;
   const hasTwoAgentReview = analysisResults?.length > 0 && analysisResults.every(r => r.status);
@@ -134,6 +134,7 @@ export default function Checklist({ items, onToggle, analysisResults = [], stude
         {isAnalyzing && (
           <p className="text-xs text-muted-foreground mb-3">Two agents review the code and then argue (up to 3 rounds). This can take a few minutes.</p>
         )}
+        {!isAnalyzing && hasTwoAgentReview && <div className="mb-3"><SkippedFilesNotice meta={argumentLog} /></div>}
         <div className="flex items-center justify-between mb-2">
            <div className="flex items-center gap-3">
              <span className="text-sm font-medium">Review Progress</span>
@@ -196,7 +197,7 @@ export default function Checklist({ items, onToggle, analysisResults = [], stude
                   {result.scores && (
                     <p className="text-[11px] text-muted-foreground">
                       {AGENT_LABELS.agent1}: {result.scores.agent1} / {MAX_SCORE} · {AGENT_LABELS.agent2}: {result.scores.agent2} / {MAX_SCORE}
-                      {result.status === 'not_agreed' && ' — the agents did not agree; both positions are kept.'}
+                      {result.status === 'not_agreed' && ' — the agents did not agree; both positions are kept and the final score is the lower one.'}
                     </p>
                   )}
                   <p className="text-xs text-muted-foreground leading-relaxed whitespace-pre-line">

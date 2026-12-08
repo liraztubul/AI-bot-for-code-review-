@@ -1,17 +1,27 @@
 import { ArrowRight, Loader2 } from 'lucide-react';
-import { MAX_SCORE } from './workspaceConstants';
-import { ScoreBadge, StatusBadge, SeverityBadge, CodeLink } from './ReviewParts';
+import { MAX_SCORE, AGENT_LABELS } from './workspaceConstants';
+import { ScoreBadge, StatusBadge, SeverityBadge, CodeLink, SkippedFilesNotice } from './ReviewParts';
+import ArgumentRounds from './ArgumentRounds';
+
+// verdict is computed by the server from the rating change (or "not_agreed").
+const VERDICTS = {
+  improved: { label: 'Improved', className: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/40' },
+  lowered: { label: 'Lowered', className: 'text-red-400 bg-red-500/10 border-red-500/40' },
+  unchanged: { label: 'Unchanged', className: 'text-slate-400 bg-slate-500/10 border-slate-500/40' },
+  not_agreed: { label: 'Agents still disagree', className: 'text-orange-400 bg-orange-500/10 border-orange-500/40' },
+};
 
 /**
- * The final result: the second review, which took the reviewer's response into
- * account. Shows the summary, the reviewer's response, and per criterion the
- * score change, verdict, how the response was applied, and confirmed findings.
+ * The final result: the second review, in which the same two agents reviewed the
+ * code again with the reviewer's response and argued again. Shows the Supervisor's
+ * summary, the reviewer's response, and per criterion the score change, verdict,
+ * how the response was used, the confirmed findings and the second review's rounds.
  */
 export default function SecondReview({ secondReview, reviewerResponse, isRunning, onViewCode }) {
   if (isRunning) {
     return (
-      <div className="h-full flex items-center justify-center gap-2 text-sm text-muted-foreground p-4">
-        <Loader2 className="w-4 h-4 animate-spin" /> Running the second review...
+      <div className="h-full flex items-center justify-center gap-2 text-sm text-muted-foreground p-4 text-center">
+        <Loader2 className="w-4 h-4 animate-spin shrink-0" /> The two agents are reviewing again with your response. This can take a few minutes...
       </div>
     );
   }
@@ -33,6 +43,7 @@ export default function SecondReview({ secondReview, reviewerResponse, isRunning
           <span className="text-sm font-bold text-foreground">{secondReview.overallRating} / {MAX_SCORE}</span>
         </div>
         <p className="text-sm text-foreground leading-relaxed whitespace-pre-line">{secondReview.summary}</p>
+        <SkippedFilesNotice meta={secondReview.meta} />
       </div>
 
       {reviewerResponse && (
@@ -48,12 +59,17 @@ export default function SecondReview({ secondReview, reviewerResponse, isRunning
       <div className="space-y-2">
         {secondReview.criteria.map(c => {
           const changed = c.previousRating !== null && c.previousRating !== c.rating;
+          // Older stored results (before the two-agent second review) have a sentence as verdict.
+          const verdict = VERDICTS[c.verdict];
           return (
             <div key={c.category} className="p-3 rounded-lg border border-border bg-card space-y-2">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-sm font-medium text-foreground">{c.category}</span>
-                  <StatusBadge status={c.firstReviewStatus} />
+                  <StatusBadge status={c.status ?? c.firstReviewStatus} />
+                  {verdict && (
+                    <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${verdict.className}`}>{verdict.label}</span>
+                  )}
                 </div>
                 <div className="flex items-center gap-1.5 text-xs">
                   {changed && (
@@ -65,9 +81,16 @@ export default function SecondReview({ secondReview, reviewerResponse, isRunning
                   <ScoreBadge rating={c.rating} />
                 </div>
               </div>
-              {c.verdict && <p className="text-xs text-foreground leading-relaxed">{c.verdict}</p>}
+              {!verdict && c.verdict && <p className="text-xs text-foreground leading-relaxed">{c.verdict}</p>}
+              {c.scores && (
+                <p className="text-[11px] text-muted-foreground">
+                  {AGENT_LABELS.agent1}: {c.scores.agent1} / {MAX_SCORE} · {AGENT_LABELS.agent2}: {c.scores.agent2} / {MAX_SCORE}
+                  {c.status === 'not_agreed' && ' — the agents did not agree; the final score is the lower one.'}
+                </p>
+              )}
+              {c.reasoning && <p className="text-xs text-muted-foreground leading-relaxed whitespace-pre-line">{c.reasoning}</p>}
               {c.reviewerInputApplied && (
-                <p className="text-xs text-blue-300 italic leading-relaxed">Your input: {c.reviewerInputApplied}</p>
+                <p className="text-xs text-blue-300 italic leading-relaxed whitespace-pre-line">Your input: {c.reviewerInputApplied}</p>
               )}
               {c.confirmedFindings?.length > 0 && (
                 <ul className="space-y-1">
@@ -77,11 +100,12 @@ export default function SecondReview({ secondReview, reviewerResponse, isRunning
                         <SeverityBadge severity={f.severity} />
                         <CodeLink file={f.file} line={f.line} onViewCode={onViewCode} />
                       </div>
-                      <span className="text-muted-foreground">{f.description}</span>
+                      <span className="text-muted-foreground whitespace-pre-line">{f.description}</span>
                     </li>
                   ))}
                 </ul>
               )}
+              {c.rounds?.length > 0 && <ArgumentRounds rounds={c.rounds} onViewCode={onViewCode} />}
             </div>
           );
         })}

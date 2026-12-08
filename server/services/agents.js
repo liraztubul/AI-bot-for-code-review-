@@ -40,8 +40,35 @@ const AGENTS = {
 
 const FINDING_SHAPE = '{ "file": "<path or null>", "line": <number or null>, "severity": "high" | "medium" | "low", "description": "<what is wrong and why>" }';
 
-function buildInitialPrompt(code) {
-  return `Review the codebase below against all 13 criteria.
+const EVIDENCE_SHAPE = '{ "file": "<path>", "line": <number>, "quote": "<exact text copied from that line>", "explanation": "<what this code shows>" }';
+
+const REVIEWER_AUTHORITY_RULES = `HOW TO USE THE HUMAN REVIEWER'S INPUT:
+- The reviewer is the authority on intent, requirements, scope and design decisions (for example "this is intentional", "out of scope", "this is a dummy value"). Accept such statements.
+- The reviewer is NOT an authority on facts about code that is not shown (for example "input is sanitized elsewhere"). Never drop or reject a technical finding only because the reviewer says so.
+- To drop one of your findings or to reject the other reviewer's finding, you MUST cite evidence in the reviewed code as "codeEvidence": ${EVIDENCE_SHAPE}. For a statement about intent or scope, cite the line the statement is about. A drop or rejection without valid code evidence (an existing file and line, and a quote that matches that line) is ignored and the finding stays.
+- If a reviewer's claim cannot be verified in the reviewed code, keep the finding and write in your reasoning: "the reviewer states <claim>; this cannot be verified in the reviewed code". You may lower its severity, but not remove it.
+For every criterion also return "reviewerInputUse": one short sentence on how the reviewer's input affected your position, or "no input" if their input did not concern this criterion.`;
+
+/**
+ * Second-review context block. reviewContext = { firstReview, reviewerInput }:
+ * the first review's final result per criterion and the human reviewer's input.
+ */
+function secondReviewBlock(reviewContext, { includeFirstReview }) {
+  const parts = ['THIS IS A SECOND REVIEW. You and another reviewer already reviewed this codebase and argued about it; then a human reviewer responded.'];
+  if (includeFirstReview) {
+    parts.push(`FIRST REVIEW, FINAL RESULT PER CRITERION ("scores" are each reviewer's last score; "raisedBy" says who reported a finding):\n${JSON.stringify(reviewContext.firstReview)}`);
+  }
+  parts.push(`HUMAN REVIEWER'S RESPONSE:\nGeneral: ${reviewContext.reviewerInput.general || '(none)'}\nPer criterion: ${JSON.stringify(reviewContext.reviewerInput.perCriterion)}`);
+  parts.push(REVIEWER_AUTHORITY_RULES);
+  return parts.join('\n\n');
+}
+
+function buildInitialPrompt(code, reviewContext) {
+  const intro = reviewContext
+    ? `${secondReviewBlock(reviewContext, { includeFirstReview: true })}\n\nReview the codebase below again against all 13 criteria. Report again every first-review finding you raised and still stand behind, with its id as "firstReviewId" (you may change its severity). Every first-review finding you raised and do not report again must be listed in "dropped" with code evidence, otherwise it is kept.`
+    : 'Review the codebase below against all 13 criteria.';
+  const extraFields = reviewContext ? ', "dropped": [], "reviewerInputUse": "no input"' : '';
+  return `${intro}
 
 ${rubricText()}
 
@@ -49,10 +76,10 @@ For EVERY criterion return:
 - category: the exact criterion name
 - rating: integer 1-5 from the score scale
 - reasoning: 1-3 sentences explaining the score
-- findings: concrete issues for this criterion (empty array if none), each ${FINDING_SHAPE}
+- findings: concrete issues for this criterion (empty array if none), each ${FINDING_SHAPE}${reviewContext ? ', plus "firstReviewId" for a first-review finding you report again' : ''}${reviewContext ? `\n- dropped: first-review findings you raised and no longer report, each { "findingId": "<first-review id>", "reason": "...", "codeEvidence": ${EVIDENCE_SHAPE} }\n- reviewerInputUse: see above` : ''}
 
 Return exactly this JSON shape, with all 13 criteria in the order listed:
-{ "criteria": [ { "category": "...", "rating": 3, "reasoning": "...", "findings": [] } ] }
+{ "criteria": [ { "category": "...", "rating": 3, "reasoning": "...", "findings": []${extraFields} } ] }
 
 CODEBASE:
 ${code}
@@ -69,15 +96,21 @@ function compactPosition(c) {
   };
 }
 
-function buildArgumentPrompt(agent, code, previousFindings) {
+function buildArgumentPrompt(agent, code, previousFindings, reviewContext) {
   const { round, own, other, otherName } = previousFindings;
   const positions = CRITERIA_NAMES.map(name => ({
     category: name,
     yours: compactPosition(own.find(c => c.category === name)),
     theirs: compactPosition(other.find(c => c.category === name))
   }));
+  const context = reviewContext ? `${secondReviewBlock(reviewContext, { includeFirstReview: false })}\n\n` : '';
+  const inputUse = reviewContext ? ', "dropped": [], "reviewerInputUse": "no input"' : '';
+  const evidenceRule = reviewContext
+    ? `\nEvery "reject" must include "codeEvidence": ${EVIDENCE_SHAPE}; a rejection without valid code evidence is ignored. Every own finding you leave out must be listed in "dropped" as { "findingId": "<its id>", "reason": "...", "codeEvidence": ${EVIDENCE_SHAPE} }; without valid code evidence it is kept.`
+    : '';
+  const responseEvidence = reviewContext ? `, "codeEvidence": ${EVIDENCE_SHAPE}` : '';
 
-  return `This is argument round ${round}. You (${agent.name}) and another reviewer (${otherName}) reviewed the same codebase against 13 criteria. Below are your previous position and theirs for each criterion, followed by the code snippets the findings point to.
+  return `${context}This is argument round ${round}. You (${agent.name}) and another reviewer (${otherName}) reviewed the same codebase against 13 criteria. Below are your previous position and theirs for each criterion, followed by the code snippets the findings point to.
 
 ${rubricText()}
 
@@ -86,12 +119,12 @@ For EACH criterion:
 2. Defend or drop your own findings: keep the ones you still stand behind (keep their "id"), leave out the ones you now think are wrong.
 3. Add any real issue both of you missed (no "id").
 4. Give your updated rating (integer 1-5) and reasoning.
-5. Set "agree" to true only if you now agree with the other reviewer's overall position on this criterion: ratings within 1 point and no finding still in dispute.
+5. Set "agree" to true only if you now agree with the other reviewer's overall position on this criterion: ratings within 1 point and no finding still in dispute.${evidenceRule}
 
 Return exactly this JSON shape, with all 13 criteria:
 { "criteria": [ { "category": "...", "rating": 3, "reasoning": "...", "agree": false,
-  "responses": [ { "findingId": "...", "decision": "accept" | "reject", "reason": "..." } ],
-  "findings": [ { "id": "<existing id, omit for a new finding>", "file": "...", "line": 1, "severity": "medium", "description": "..." } ] } ] }
+  "responses": [ { "findingId": "...", "decision": "accept" | "reject", "reason": "..."${responseEvidence} } ],
+  "findings": [ { "id": "<existing id, omit for a new finding>", "file": "...", "line": 1, "severity": "medium", "description": "..." } ]${inputUse} } ] }
 
 POSITIONS:
 ${JSON.stringify(positions)}
@@ -126,16 +159,81 @@ function normalizeFinding(raw) {
   };
 }
 
+const normalizePath = (p) => String(p).replace(/^\.?\//, '');
+const normalizeText = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+// Same file + line, or (without a file/line) the same normalized description, is the same issue.
+function findingKey(f) {
+  if (f.file && f.line) return `loc:${normalizePath(f.file)}:${f.line}`;
+  return `text:${f.file ? normalizePath(f.file) : ''}:${normalizeText(f.description)}`;
+}
+
+/** { [path]: lines[] } from the numbered "--- FILE: path ---" / "N: text" codebase the agents read. */
+function indexCode(text) {
+  const index = {};
+  for (const block of String(text || '').split('\n--- FILE: ').slice(1)) {
+    const [header, ...rest] = block.split('\n');
+    const lines = [];
+    for (const l of rest) {
+      const m = /^(\d+): ?(.*)$/.exec(l);
+      if (m) lines[parseInt(m[1], 10) - 1] = m[2];
+    }
+    index[normalizePath(header.replace(/ ---$/, ''))] = lines;
+  }
+  return index;
+}
+
+const squash = (s) => String(s).toLowerCase().replace(/\s+/g, ' ').trim();
+
+/**
+ * Checks a codeEvidence object against the reviewed code: the file must exist, the
+ * line must be inside it, and the quote must appear on that line (or up to 2 lines around it).
+ * Returns { evidence, valid, problem }.
+ */
+function checkEvidence(raw, codeIndex) {
+  if (!raw || typeof raw !== 'object') return { evidence: null, valid: false, problem: 'no code evidence' };
+  const line = parseInt(raw.line, 10);
+  const evidence = {
+    file: typeof raw.file === 'string' ? raw.file.trim() : null,
+    line: Number.isFinite(line) ? line : null,
+    quote: typeof raw.quote === 'string' ? raw.quote.trim() : '',
+    explanation: typeof raw.explanation === 'string' ? raw.explanation.trim() : ''
+  };
+  const lines = evidence.file && codeIndex[normalizePath(evidence.file)];
+  if (!lines) return { evidence, valid: false, problem: 'the cited file is not in the reviewed code' };
+  if (!evidence.line || evidence.line < 1 || evidence.line > lines.length) return { evidence, valid: false, problem: 'the cited line is not in the file' };
+  if (squash(evidence.quote).length < 3) return { evidence, valid: false, problem: 'no quote from the cited line' };
+  const window = squash(lines.slice(Math.max(0, evidence.line - 3), evidence.line + 2).filter(l => l !== undefined).join(' '));
+  if (!window.includes(squash(evidence.quote))) return { evidence, valid: false, problem: 'the quote does not match the cited line' };
+  return { evidence, valid: true, problem: null };
+}
+
+const findingFields = ({ id, file, line, severity, description }) => ({ id, file, line, severity, description });
+
+/**
+ * Second review only: the findings this agent is answerable for in this call.
+ * Initial round: the first-review findings it raised; argument rounds: its previous findings.
+ */
+function previousOwnFindings(name, agent, previousFindings, reviewContext) {
+  if (previousFindings) return (previousFindings.own.find(c => c.category === name)?.findings) || [];
+  const first = (reviewContext.firstReview || []).find(c => c.category === name);
+  return ((first && first.findings) || []).filter(f => (Array.isArray(f.raisedBy) ? f.raisedBy : [f.raisedBy]).includes(agent.id));
+}
+
 /**
  * Validates the model output and returns the 13 criteria in canonical order.
- * Assigns ids to new findings ("<agentId>-r<round>-<n>") and keeps ids of the
- * agent's own surviving findings. Throws AI_BAD_JSON so the caller can retry.
+ * Assigns ids to new findings ("<agentId>-r<round>-<n>", or "<agentId>-s<round>-<n>"
+ * in the second review) and keeps ids of the agent's own surviving findings.
+ * Second review: a rejection without valid code evidence becomes "reject_ignored",
+ * and an own finding left out without a valid "dropped" entry is put back.
+ * Throws AI_BAD_JSON so the caller can retry.
  */
-function normalizeOutput(parsed, agent, previousFindings) {
+function normalizeOutput(parsed, agent, previousFindings, reviewContext = null, codeIndex = {}) {
   const list = Array.isArray(parsed) ? parsed : parsed && parsed.criteria;
   if (!Array.isArray(list)) throw badOutput('no criteria array');
 
   const round = previousFindings ? previousFindings.round : 1;
+  const idTag = reviewContext ? 's' : 'r';
   let counter = 0;
   const byName = {};
   for (const item of list) {
@@ -156,15 +254,48 @@ function normalizeOutput(parsed, agent, previousFindings) {
     const ownIds = new Set(ownPrev ? ownPrev.findings.map(f => f.id) : []);
     const otherIds = new Set(otherPrev ? otherPrev.findings.map(f => f.id) : []);
 
+    const answerable = reviewContext ? previousOwnFindings(name, agent, previousFindings, reviewContext) : [];
+    const firstIds = new Set(previousFindings ? [] : answerable.map(f => f.id));
     const seen = new Set();
     const findings = (Array.isArray(item.findings) ? item.findings : [])
-      .map(normalizeFinding)
+      .map(raw => {
+        const f = normalizeFinding(raw);
+        if (f && reviewContext && !previousFindings && firstIds.has(raw.firstReviewId)) f.firstReviewId = raw.firstReviewId;
+        return f;
+      })
       .filter(Boolean)
       .map(f => {
-        const id = f.id && ownIds.has(f.id) && !seen.has(f.id) ? f.id : `${agent.id}-r${round}-${++counter}`;
+        const id = f.id && ownIds.has(f.id) && !seen.has(f.id) ? f.id : `${agent.id}-${idTag}${round}-${++counter}`;
         seen.add(id);
-        return { ...f, id };
+        const prev = previousFindings && reviewContext ? answerable.find(p => p.id === id) : null;
+        const carried = prev ? { firstReviewId: prev.firstReviewId, keptWithoutEvidence: prev.keptWithoutEvidence } : {};
+        Object.keys(carried).forEach(k => carried[k] === undefined && delete carried[k]);
+        return { ...f, id, ...carried };
       });
+
+    // Second review: an own finding may only disappear with valid code evidence.
+    let dropped = null;
+    if (reviewContext) {
+      dropped = [];
+      const claims = Array.isArray(item.dropped) ? item.dropped.filter(d => d && typeof d === 'object') : [];
+      for (const prev of answerable) {
+        const stillThere = previousFindings
+          ? findings.some(f => f.id === prev.id)
+          : findings.some(f => f.firstReviewId === prev.id || findingKey(f) === findingKey(prev));
+        if (stillThere) continue;
+        const claim = claims.find(d => d.findingId === prev.id);
+        const { evidence, valid, problem } = checkEvidence(claim && claim.codeEvidence, codeIndex);
+        const entry = { findingId: prev.id, ...findingFields(prev), reason: typeof claim?.reason === 'string' ? claim.reason.trim() : '', codeEvidence: evidence, accepted: valid };
+        delete entry.id;
+        if (!valid) {
+          entry.ignoredBecause = problem;
+          findings.push(previousFindings
+            ? { ...prev, keptWithoutEvidence: true }
+            : { ...findingFields(prev), id: `${agent.id}-${idTag}${round}-${++counter}`, firstReviewId: prev.id, keptWithoutEvidence: true });
+        }
+        dropped.push(entry);
+      }
+    }
 
     const result = {
       category: name,
@@ -177,11 +308,24 @@ function normalizeOutput(parsed, agent, previousFindings) {
       result.agree = item.agree === true;
       result.responses = (Array.isArray(item.responses) ? item.responses : [])
         .filter(r => r && otherIds.has(r.findingId))
-        .map(r => ({
-          findingId: r.findingId,
-          decision: String(r.decision).toLowerCase() === 'accept' ? 'accept' : 'reject',
-          reason: typeof r.reason === 'string' ? r.reason.trim() : ''
-        }));
+        .map(r => {
+          const out = {
+            findingId: r.findingId,
+            decision: String(r.decision).toLowerCase() === 'accept' ? 'accept' : 'reject',
+            reason: typeof r.reason === 'string' ? r.reason.trim() : ''
+          };
+          // Second review: a rejection counts only with valid code evidence.
+          if (reviewContext && out.decision === 'reject') {
+            const { evidence, valid, problem } = checkEvidence(r.codeEvidence, codeIndex);
+            out.codeEvidence = evidence;
+            if (!valid) { out.decision = 'reject_ignored'; out.ignoredBecause = problem; }
+          }
+          return out;
+        });
+    }
+    if (reviewContext) {
+      result.dropped = dropped;
+      result.reviewerInputUse = typeof item.reviewerInputUse === 'string' && item.reviewerInputUse.trim() ? item.reviewerInputUse.trim() : 'no input';
     }
     return result;
   });
@@ -259,7 +403,7 @@ const GENERIC_SCENARIO = {
  *  - Bugs and errors: both 5, no findings, agree flags false -> agreed (nothing to dispute).
  *  - Performance: 4 vs 5, no findings -> agreed, final rating rounded down to 4.
  *  - Security: finding disputed every round although both set agree=true -> not_agreed.
- *  - Ethics and transparency: real disagreement (2 vs 5) -> not_agreed, final rating 3.
+ *  - Ethics and transparency: real disagreement (2 vs 5) -> not_agreed, final rating 2 (the lower score).
  *  - Readability: both agents report the same file+line, and the same file-less issue -> merged.
  */
 const MOCK_SCENARIOS = {
@@ -342,6 +486,75 @@ function mockArgument(agent, code, previousFindings) {
   return { criteria };
 }
 
+// Second review (mock). Each agent starts from its own first-review score and findings.
+// A per-criterion note is taken as supported by the code: the agent lowers the severity
+// of its findings by one level and raises its score by 1. Low findings are dropped with
+// code evidence (the line they point to); a low finding without a file has no evidence,
+// so the server keeps it. A criterion that was not_agreed and got no note stays disputed
+// for all 3 rounds (agent2 rejects agent1's findings, with code evidence).
+const LOWER_SEVERITY = { high: 'medium', medium: 'low', low: null };
+
+const raisedByAgent = (f, agentId) => (Array.isArray(f.raisedBy) ? f.raisedBy : [f.raisedBy]).includes(agentId);
+
+// Evidence pointing at the first non-blank line at or after the finding's line.
+function mockEvidence(codeIndex, f, explanation) {
+  const lines = f.file && codeIndex[normalizePath(f.file)];
+  if (!lines) return undefined;
+  for (let n = f.line || 1; n <= lines.length; n++) {
+    if (lines[n - 1] && lines[n - 1].trim().length >= 3) return { file: f.file, line: n, quote: lines[n - 1].trim().slice(0, 80), explanation };
+  }
+  return undefined;
+}
+
+function mockSecondInitial(agent, reviewContext, codeIndex) {
+  const criteria = CRITERIA_NAMES.map(name => {
+    const first = reviewContext.firstReview.find(c => c.category === name);
+    const note = reviewContext.reviewerInput.perCriterion[name];
+    const own = first.findings
+      .filter(f => raisedByAgent(f, agent.id))
+      .map(({ id, file, line, severity, description }) => ({ firstReviewId: id, file, line, severity, description }));
+    const lowered = note ? own.map(f => ({ ...f, severity: LOWER_SEVERITY[f.severity] })) : own;
+    const dropped = lowered.filter(f => !f.severity).map(f => ({
+      findingId: f.firstReviewId,
+      reason: `[mock ${agent.id}] The reviewer's note explains this code, and the cited line shows it.`,
+      codeEvidence: mockEvidence(codeIndex, f, 'The code the reviewer\'s note is about.')
+    }));
+    return {
+      category: name,
+      rating: note ? Math.min(5, first.scores[agent.id] + 1) : first.scores[agent.id],
+      reasoning: `[mock ${agent.id}] Second review: ${note ? 'adjusted after the reviewer\'s note.' : 'position unchanged.'}`,
+      findings: lowered.filter(f => f.severity),
+      dropped,
+      reviewerInputUse: note
+        ? `[mock ${agent.id}] The code supports the reviewer's note ("${note.slice(0, 60)}"), so I lowered my findings and raised the score.`
+        : 'no input'
+    };
+  });
+  return { criteria };
+}
+
+function mockSecondArgument(agent, previousFindings, reviewContext, codeIndex) {
+  const { round, own, other } = previousFindings;
+  const criteria = CRITERIA_NAMES.map(name => {
+    const mine = own.find(c => c.category === name);
+    const theirs = other.find(c => c.category === name);
+    const first = reviewContext.firstReview.find(c => c.category === name);
+    const holdOut = first.status === 'not_agreed' && !reviewContext.reviewerInput.perCriterion[name];
+    return {
+      category: name,
+      rating: holdOut ? mine.rating : Math.min(mine.rating, theirs.rating),
+      reasoning: `[mock ${agent.id}] Second review, round ${round}: ${holdOut ? 'I keep my position.' : 'I agree with the other reviewer.'}`,
+      agree: !holdOut,
+      responses: holdOut && agent.id === 'agent2'
+        ? rejectAll(agent, theirs).map(r => ({ ...r, codeEvidence: mockEvidence(codeIndex, theirs.findings.find(f => f.id === r.findingId), 'This line does not show the problem.') }))
+        : acceptAll(agent, theirs),
+      findings: keepOwn(mine),
+      reviewerInputUse: mine.reviewerInputUse
+    };
+  });
+  return { criteria };
+}
+
 // ---- Public API ------------------------------------------------------------
 
 /**
@@ -351,24 +564,34 @@ function mockArgument(agent, code, previousFindings) {
  * @param {string} code               Initial round: the numbered codebase. Argument rounds: the relevant snippets.
  * @param {object|null} previousFindings  null for the initial review, otherwise
  *        { round, own: criteria[], other: criteria[], otherName }.
+ * @param {object|null} reviewContext  Second review only: { firstReview, reviewerInput }.
+ *        Adds the first result and the reviewer's input to the prompt, and "reviewerInputUse" to the output.
  * @returns {Promise<{agentId, criteria, meta: {geminiCalls, promptChars, mock}}>}
  */
-async function runAgent(agentConfig, code, previousFindings = null) {
+async function runAgent(agentConfig, code, previousFindings = null, reviewContext = null) {
   const codeText = String(code || '').slice(0, MAX_CODE_CHARS_PER_AGENT);
   const prompt = previousFindings
-    ? buildArgumentPrompt(agentConfig, codeText, previousFindings)
-    : buildInitialPrompt(codeText);
+    ? buildArgumentPrompt(agentConfig, codeText, previousFindings, reviewContext)
+    : buildInitialPrompt(codeText, reviewContext);
+  // Evidence is checked against the full reviewed code (runReview passes codeIndex); fallback: the code sent now.
+  const codeIndex = reviewContext ? (reviewContext.codeIndex || indexCode(codeText)) : {};
+  const normalize = parsed => normalizeOutput(parsed, agentConfig, previousFindings, reviewContext, codeIndex);
 
   if (isMockAi()) {
-    const parsed = previousFindings ? mockArgument(agentConfig, codeText, previousFindings) : mockInitial(agentConfig, codeText);
+    let parsed;
+    if (reviewContext) {
+      parsed = previousFindings ? mockSecondArgument(agentConfig, previousFindings, reviewContext, codeIndex) : mockSecondInitial(agentConfig, reviewContext, codeIndex);
+    } else {
+      parsed = previousFindings ? mockArgument(agentConfig, codeText, previousFindings) : mockInitial(agentConfig, codeText);
+    }
     return {
       agentId: agentConfig.id,
-      criteria: normalizeOutput(parsed, agentConfig, previousFindings),
+      criteria: normalize(parsed),
       meta: { geminiCalls: 0, promptChars: prompt.length, mock: true }
     };
   }
 
-  const { data, geminiCalls } = await requestJson(agentConfig, prompt, parsed => normalizeOutput(parsed, agentConfig, previousFindings));
+  const { data, geminiCalls } = await requestJson(agentConfig, prompt, normalize);
   return {
     agentId: agentConfig.id,
     criteria: data,
@@ -394,4 +617,4 @@ async function requestJson(role, prompt, normalize) {
   }
 }
 
-module.exports = { AGENTS, MAX_CODE_CHARS_PER_AGENT, SHARED_RULES, isMockAi, runAgent, requestJson, badOutput, clampRating };
+module.exports = { AGENTS, MAX_CODE_CHARS_PER_AGENT, SHARED_RULES, isMockAi, runAgent, requestJson, badOutput, clampRating, indexCode, checkEvidence, findingKey, normalizePath, normalizeText };

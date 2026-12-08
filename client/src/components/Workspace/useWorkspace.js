@@ -34,6 +34,7 @@ export default function useWorkspace() {
     project: review.project,
     fileTree: review.fileTree,
     analysisResults: review.analysisResults,
+    argumentLog: review.argumentLog,
     checklist: review.checklist,
     studentOverrides: review.studentOverrides,
     isAnalyzing: review.isAnalyzing,
