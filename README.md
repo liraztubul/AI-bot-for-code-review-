@@ -108,6 +108,7 @@ Fill in `.env` with your own values before starting the server:
 | `GITHUB_TOKEN` | Optional. Raises GitHub's rate limit for reading repositories. |
 | `MOCK_AI` | Set to `1` to use built-in fake AI answers instead of Gemini (no key or quota needed; GitHub and MongoDB are still used). Leave it out for real reviews. |
 | `MAX_CODE_CHARS_PER_AGENT` | Optional. How many characters of code each agent receives (default 200000). |
+| `MAX_REVIEWS_PER_PROJECT_PER_DAY` | Optional. How many reviews (first and second together) one project may run in any 24 hours (default 10; `0` = no limit). Only one review per project can run at a time. |
 
 To start the server in mock mode from PowerShell:
 

@@ -124,7 +124,8 @@ export default function Checklist({ items, onToggle, analysisResults = [], argum
           <h3 className="font-semibold text-foreground">Two-Agent Review</h3>
           <button
             onClick={runAnalysis}
-            disabled={isAnalyzing}
+            disabled={isAnalyzing || isRunningSecondReview}
+            title={isRunningSecondReview ? 'Wait for the second review to finish.' : undefined}
             className="px-3 py-1.5 bg-blue-500 text-white text-xs font-medium rounded-md hover:bg-blue-600 disabled:opacity-50 flex items-center gap-2 transition-colors"
           >
             {isAnalyzing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
@@ -254,6 +255,7 @@ export default function Checklist({ items, onToggle, analysisResults = [], argum
             initialGeneral={reviewerResponse?.general || ''}
             noteCount={noteCount}
             isRunning={isRunningSecondReview}
+            isBlocked={isAnalyzing}
             onSubmit={onSubmitResponse}
           />
         )}

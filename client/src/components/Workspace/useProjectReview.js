@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { io } from 'socket.io-client';
 import { api, API_BASE_URL } from '../../services/api';
 import { getRepoName } from '../../utils/github';
@@ -27,6 +27,7 @@ export default function useProjectReview(projectId) {
   const [reviewerResponse, setReviewerResponse] = useState(null);
   const [secondReview, setSecondReview] = useState(null);
   const [isRunningSecondReview, setIsRunningSecondReview] = useState(false);
+  const reviewBusy = useRef(false); // blocks a double click before the state update renders
 
   // --- Initial load: file tree + project (independent so one failing is OK) ---
   useEffect(() => {
@@ -134,7 +135,8 @@ export default function useProjectReview(projectId) {
   }, [studentOverrides, persistOverrides]);
 
   const runAnalysis = useCallback(async () => {
-    if (!projectId) return;
+    if (!projectId || reviewBusy.current) return; // one review at a time (the server also answers 409)
+    reviewBusy.current = true;
     setIsAnalyzing(true);
     try {
       // { analysisResults, argumentLog }; older servers returned the bare array
@@ -147,13 +149,15 @@ export default function useProjectReview(projectId) {
       console.error('Analysis failed:', err);
       alert(`Analysis failed: ${err.message || 'Unknown error'}`);
     } finally {
+      reviewBusy.current = false;
       setIsAnalyzing(false);
     }
   }, [projectId]);
 
   // Sends the general response + per-criterion notes; resolves true on success.
   const runSecondReview = useCallback(async (general) => {
-    if (!projectId) return false;
+    if (!projectId || reviewBusy.current) return false;
+    reviewBusy.current = true;
     const body = { general: general || '', perCriterion: buildPerCriterionInput(studentOverrides) };
     setIsRunningSecondReview(true);
     try {
@@ -166,6 +170,7 @@ export default function useProjectReview(projectId) {
       alert(`Second review failed: ${err.message || 'Unknown error'}`);
       return false;
     } finally {
+      reviewBusy.current = false;
       setIsRunningSecondReview(false);
     }
   }, [projectId, studentOverrides]);

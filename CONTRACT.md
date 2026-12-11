@@ -194,11 +194,38 @@ Example of `analysisResults`. The real array has 13 items; two are shown here. *
 | 400 | `No code file fits the review size limit of <N> characters (MAX_CODE_CHARS_PER_AGENT), so nothing could be reviewed.` | Every downloaded file is larger than the size limit on its own. No Gemini call is made. |
 | 404 | `Project not found` | No project with this id. |
 | 404, 403, 429 or another GitHub status | `Failed to fetch repo info` / `Failed to fetch repo tree` | GitHub refused the request (repository missing or private, GitHub rate limit, …). The HTTP status is GitHub's status. |
+| 409 | `A review is already running for this project (started <ISO time>). Wait for it to finish, then try again.` | Another `analyze` or `second-review` for the same project is still running (see [Cost guard](#cost-guard)). |
 | 429 | `Too many AI requests from this network. Please wait a few minutes and try again.` | Rate limit (see below). Also sends a `Retry-After` header in seconds. |
+| 429 | `This project has reached its limit of <N> reviews in 24 hours (MAX_REVIEWS_PER_PROJECT_PER_DAY). The next review is possible after <ISO time>.` | The project's daily review limit (see [Cost guard](#cost-guard)). Also sends `Retry-After` in seconds. |
 | 502 | `The AI returned an unexpected response. Please try again.` | An agent returned invalid JSON, or JSON without all 13 criteria or without a rating, twice in a row. |
 | 503 | `The AI model is currently experiencing high demand. Please try again in a few moments.` | The error message contains "503". In practice, Gemini kept returning 5xx after the retries on every usable key, or every key is in the 60-second cooldown after 5xx errors (see the failover below). |
 | any 4xx/5xx from Gemini | Gemini's own message | Gemini rejected the request with a status the key failover does not retry, for example 400, or 404 for a model name that does not exist. |
 | 500 | `Failed to analyze project` | Anything else. This includes an id that is not a valid MongoDB id, and **all Gemini keys being rate-limited (429)**: that ends here as a 500, not as a 429. |
+
+### Cost guard
+
+Applies to `analyze` and `second-review` together (`server/services/reviewGuard.js`).
+
+- **One review at a time per project.** While an `analyze` or a `second-review` runs for a project, any other `analyze` or `second-review` for that project gets **409** at once. Other projects are not affected.
+  - The check comes after the 404 check (and, for `second-review`, after its two 400 checks), and **before anything is saved**. A rejected `second-review` therefore does not overwrite `reviewerResponse`.
+  - The lock is released when the request ends, whether it succeeds or fails.
+- **Daily limit per project:** at most **`MAX_REVIEWS_PER_PROJECT_PER_DAY`** reviews (default 10; `0` = no limit) in any **rolling 24 hours**.
+  - First and second reviews count together.
+  - A review counts when it starts. It is **not** counted if it stops before the AI is called: a GitHub error, no code files, or no file fitting the size limit.
+  - A review that fails during the AI calls still counts.
+  - `MOCK_AI` reviews count too.
+  - When the limit is reached, the response is **429** with the time the next review is possible and a `Retry-After` header.
+- **Cost log:** every review that reached the AI writes one server log line, also when it fails:
+
+  ```
+  [cost] project <id> <analyze|second-review>: <ok|failed (<code or status>)>, <n> Gemini calls, ~<chars> prompt chars (~<chars/4> tokens), <seconds>s, reviews in 24h: <used>/<max>
+  ```
+
+  The Gemini calls include JSON retries, but not the 5xx retries inside the key failover. The prompt characters are the length of every prompt sent, so a JSON retry counts twice. The token figure is a rough estimate (4 characters per token).
+- **State lives in server memory:** both the lock and the counts are per server process and reset when the server restarts. With several server instances, each would have its own counts.
+- **Client:** the Run button and the second-review button are both disabled while either review runs in that browser tab. The server's 409 covers other tabs and users.
+
+### Rate limit and key failover
 
 **Rate limit:** 40 requests per 15 minutes per client IP. The counter is **shared** between `analyze`, `second-review` and the hidden `check-requirements` endpoint. Every request counts, including ones that fail. The counter lives in server memory and resets when the server restarts. The server does not set Express `trust proxy`, so behind a reverse proxy all clients may share one counter.
 
@@ -540,7 +567,9 @@ The summary lines are, in order:
 | 400 | `No code file fits the review size limit of <N> characters (MAX_CODE_CHARS_PER_AGENT), so nothing could be reviewed.` | As in section 3. `reviewerResponse` is already saved. |
 | 404 | `Project not found` | |
 | 404, 403, 429 or another GitHub status | `Failed to fetch repo info` / `Failed to fetch repo tree` | GitHub refused the request, as in section 3. `reviewerResponse` is already saved. |
+| 409 | `A review is already running for this project (started <ISO time>). Wait for it to finish, then try again.` | As in section 3. Also when the running one is a `second-review`, in which case the message starts with `A second review is already running`. Nothing is saved. |
 | 429 | `Too many AI requests from this network. Please wait a few minutes and try again.` | Shared rate limit, as in section 3. |
+| 429 | `This project has reached its limit of <N> reviews in 24 hours (MAX_REVIEWS_PER_PROJECT_PER_DAY). The next review is possible after <ISO time>.` | Daily limit, as in section 3. Nothing is saved. |
 | 502 | `The AI returned an unexpected response. Please try again.` | An agent's reply was invalid twice. `reviewerResponse` stays saved, and `secondReview` is `null`. |
 | 503 | `The AI model is currently experiencing high demand. Please try again in a few moments.` | As in section 3. |
 | any 4xx/5xx from Gemini | Gemini's own message | As in section 3. |
@@ -662,7 +691,7 @@ Example `argumentLog`:
 }
 ```
 
-`rounds` is the number of rounds the whole review ran. `codeChars` is the number of code characters each agent received in round 1: the included whole files, never more than `MAX_CODE_CHARS_PER_AGENT`. `files`, `filesIncluded`, `filesTotal`, `skippedFiles` and `truncated` are described in [section 8](#8-what-code-is-reviewed-truncation). Projects reviewed before this version have no `filesIncluded`, `filesTotal`, `skippedFiles` or `truncated`; the client then shows no notice.
+`rounds` is the number of rounds the whole review ran. `geminiCalls` counts the agent calls including JSON retries (0 with `MOCK_AI`). `promptChars` is the approximate number of prompt characters sent: each prompt's length times the calls that sent it. With `MOCK_AI` it is the length of the prompts that would have been sent. `codeChars` is the number of code characters each agent received in round 1: the included whole files, never more than `MAX_CODE_CHARS_PER_AGENT`. `files`, `filesIncluded`, `filesTotal`, `skippedFiles` and `truncated` are described in [section 8](#8-what-code-is-reviewed-truncation). Projects reviewed before this version have no `filesIncluded`, `filesTotal`, `skippedFiles` or `truncated`; the client then shows no notice.
 
 Example `reviewerResponse`:
 
@@ -684,5 +713,6 @@ Example `reviewerResponse`:
 | `MOCK_AI` | off | `MOCK_AI=1` (exactly `1`) replaces every Gemini call with built-in fake answers, so `geminiCalls` is 0 and no API key or quota is used. GitHub and MongoDB are still used, so a real `githubUrl` is still needed. The response shapes are identical to real ones. File selection and the size limit run before the agents, so `filesIncluded`, `filesTotal`, `skippedFiles` and `truncated` are the same as in a real run, and fake findings only cite files that were included. Fake texts start with `[mock agent1]` or `[mock agent2]`. Both fake reviews are deterministic.<br>**First review:** shows every case. *Bugs and errors* and *Performance* agree in round 1 (Performance with scores 4 and 5, giving 4); *Error handling* agrees after a concession; *Implementation* agrees in round 3; *Security* and *Ethics and transparency* end `not_agreed`; *Readability* shows merged findings.<br>**Second review:** each agent starts from its own first-review score and findings. For a criterion with a per-criterion note, each agent lowers its findings by one severity level and raises its score by 1, so the fake *Security* goes from `not_agreed` to agreed when it gets a note. Low findings are dropped with code evidence (the line the finding points to), so the drop is accepted. A low finding without a file has no evidence, so the server keeps it (`keptWithoutEvidence`), as with the fake *Readability* linter finding. A criterion that was `not_agreed` and got no note stays `not_agreed` for all 3 rounds: the Skeptic rejects the Strict Reviewer's findings with code evidence, and the final rating is the lower score. The general response alone changes nothing in the fake answers. |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | The Gemini model used by both agents, in the first and the second review. An empty value uses the default. It does **not** affect the hidden chat and requirements-check features, which still use `gemini-2.5-flash`. |
 | `MAX_CODE_CHARS_PER_AGENT` | `200000` | The size limit of section 8. Only whole files that fit are reviewed; the others are listed in `skippedFiles`. |
+| `MAX_REVIEWS_PER_PROJECT_PER_DAY` | `10` | Reviews (first and second together) per project in any 24 hours; `0` = no limit; empty or invalid = 10. See [Cost guard](#cost-guard). Read on every request, so it applies to the next review, but the counts are kept in memory and reset on restart. |
 
 `GEMINI_MODEL` and `MAX_CODE_CHARS_PER_AGENT` are read once, when the server starts; `MOCK_AI` is checked on every AI call. Restart the server after changing any of them.

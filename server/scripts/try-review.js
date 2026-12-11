@@ -68,7 +68,7 @@ async function main() {
   for (const r of results) {
     console.log(`${pad(r.category, 24)} ${pad(r.status, 11)} ${pad(r.scores.agent1, 3)} ${pad(r.scores.agent2, 3)} ${pad(r.rating, 6)} ${pad(r.severity || '-', 9)} ${pad(r.findings.length, 9)} ${r.rounds.length}`);
   }
-  console.log(`\nAgreed ${meta.agreed}/${results.length}, ${meta.rounds} rounds, ${meta.geminiCalls} Gemini calls, ${meta.codeChars} code chars per agent`);
+  console.log(`\nAgreed ${meta.agreed}/${results.length}, ${meta.rounds} rounds, ${meta.geminiCalls} Gemini calls, ~${meta.promptChars} prompt chars, ${meta.codeChars} code chars per agent`);
 
   const output = { repo: args.url, firstReview: results, argumentLog: meta, reviewerResponse: null, secondReview: null };
 
@@ -88,7 +88,7 @@ async function main() {
       console.log(`${pad(c.category, 24)} ${pad(change, 7)} ${pad(c.status, 11)} ${pad(c.verdict, 10)} ${pad(c.rounds.length, 7)} ${c.reviewerInputApplied ? 'yes' : '-'}`);
     }
     console.log(`\nSupervisor summary:\n${second.summary}`);
-    console.log(`\nSecond review: ${second.meta.rounds} rounds, ${second.meta.geminiCalls} Gemini calls`);
+    console.log(`\nSecond review: ${second.meta.rounds} rounds, ${second.meta.geminiCalls} Gemini calls, ~${second.meta.promptChars} prompt chars`);
   }
 
   if (args.out) {

@@ -591,7 +591,14 @@ async function runAgent(agentConfig, code, previousFindings = null, reviewContex
     };
   }
 
-  const { data, geminiCalls } = await requestJson(agentConfig, prompt, normalize);
+  let reply;
+  try {
+    reply = await requestJson(agentConfig, prompt, normalize);
+  } catch (err) {
+    err.promptChars = (err.geminiCalls || 0) * prompt.length; // cost so far, for the caller's log
+    throw err;
+  }
+  const { data, geminiCalls } = reply;
   return {
     agentId: agentConfig.id,
     criteria: data,
@@ -607,10 +614,17 @@ async function requestJson(role, prompt, normalize) {
   let geminiCalls = 0;
   for (let attempt = 1; attempt <= 2; attempt++) {
     geminiCalls++;
-    const aiText = await callGemini(role, prompt);
+    let aiText;
+    try {
+      aiText = await callGemini(role, prompt);
+    } catch (err) {
+      err.geminiCalls = geminiCalls; // calls made before the failure (5xx retries inside ai.js not counted)
+      throw err;
+    }
     try {
       return { data: normalize(parseAiJson(aiText)), geminiCalls };
     } catch (err) {
+      err.geminiCalls = geminiCalls;
       if (err.code !== 'AI_BAD_JSON' || attempt === 2) throw err;
       console.warn(`[agents] ${role.id} returned malformed JSON (${err.message}); retrying once.`);
     }

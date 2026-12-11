@@ -222,14 +222,24 @@ async function runReview(files, { label = 'review', reviewContext = null, skippe
   // Second review: the agents' code evidence is checked against the code they were given.
   const ctx = reviewContext ? { ...reviewContext, codeIndex: indexCode(codebase) } : null;
   const stats = { geminiCalls: 0, promptChars: 0 };
-  const track = (res) => {
-    stats.geminiCalls += res.meta.geminiCalls;
-    stats.promptChars += res.meta.promptChars;
-    return res.criteria;
+  // promptChars per Gemini call = the prompt length (a JSON retry sends it again)
+  const call = async (...args) => {
+    try {
+      const res = await runAgent(...args);
+      stats.geminiCalls += res.meta.geminiCalls;
+      stats.promptChars += res.meta.mock ? res.meta.promptChars : res.meta.promptChars * res.meta.geminiCalls;
+      return res.criteria;
+    } catch (err) {
+      // Cost of a failed review, for the route's log line
+      stats.geminiCalls += err.geminiCalls || 0;
+      stats.promptChars += err.promptChars || 0;
+      err.costStats = { ...stats };
+      throw err;
+    }
   };
 
-  let p1 = track(await runAgent(AGENTS.agent1, codebase, null, ctx));
-  let p2 = track(await runAgent(AGENTS.agent2, codebase, null, ctx));
+  let p1 = await call(AGENTS.agent1, codebase, null, ctx);
+  let p2 = await call(AGENTS.agent2, codebase, null, ctx);
 
   const entries = CRITERIA_NAMES.map(name => {
     const a = pick(p1, name);
@@ -243,8 +253,8 @@ async function runReview(files, { label = 'review', reviewContext = null, skippe
     const open = new Set(entries.filter(e => !e.status).map(e => e.name));
     const snippets = buildSnippets(files, [p1, p2], open);
 
-    const n1 = track(await runAgent(AGENTS.agent1, snippets, { round, own: p1, other: p2, otherName: AGENTS.agent2.name }, ctx));
-    const n2 = track(await runAgent(AGENTS.agent2, snippets, { round, own: p2, other: p1, otherName: AGENTS.agent1.name }, ctx));
+    const n1 = await call(AGENTS.agent1, snippets, { round, own: p1, other: p2, otherName: AGENTS.agent2.name }, ctx);
+    const n2 = await call(AGENTS.agent2, snippets, { round, own: p2, other: p1, otherName: AGENTS.agent1.name }, ctx);
 
     for (const e of entries) {
       if (e.status) continue; // agreed earlier: frozen
