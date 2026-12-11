@@ -70,6 +70,25 @@ class GithubError extends Error {
 }
 
 /**
+ * Builds the error for a failed GitHub response. When GitHub refused because the
+ * hourly request limit ran out (60 without a token), say so and when it resets,
+ * instead of a generic "Failed to fetch".
+ * @param {Response} res
+ * @param {string} fallbackMessage
+ * @returns {GithubError}
+ */
+function githubResponseError(res, fallbackMessage) {
+  const limitReached = (res.status === 403 || res.status === 429) && res.headers.get('x-ratelimit-remaining') === '0';
+  if (!limitReached) return new GithubError(fallbackMessage, res.status);
+
+  const resetSeconds = Number(res.headers.get('x-ratelimit-reset'));
+  const tryAgain = resetSeconds
+    ? `Try again at ${new Date(resetSeconds * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
+    : 'Try again in about an hour';
+  return new GithubError(`GitHub rate limit reached. ${tryAgain}, or set GITHUB_TOKEN in server/.env.`, 429);
+}
+
+/**
  * Resolves a project's GitHub URL into a "repo context" with a concrete branch.
  *
  * If the URL pins a branch we use it directly; otherwise we ask GitHub for the
@@ -88,7 +107,7 @@ async function getRepoContext(githubUrl) {
   if (!branch) {
     const repoRes = await githubFetch(`https://api.github.com/repos/${info.owner}/${info.repo}`);
     if (!repoRes.ok) {
-      throw new GithubError('Failed to fetch repo info', repoRes.status);
+      throw githubResponseError(repoRes, 'Failed to fetch repo info');
     }
     const repoData = await repoRes.json();
     branch = repoData.default_branch || 'main';
@@ -106,7 +125,7 @@ async function fetchRepoTree(ctx) {
     `https://api.github.com/repos/${ctx.owner}/${ctx.repo}/git/trees/${ctx.branch}?recursive=1`
   );
   if (!treeRes.ok) {
-    throw new GithubError('Failed to fetch repo tree', treeRes.status);
+    throw githubResponseError(treeRes, 'Failed to fetch repo tree');
   }
   const data = await treeRes.json();
   return data.tree || [];

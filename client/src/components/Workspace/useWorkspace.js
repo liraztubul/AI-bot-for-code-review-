@@ -33,6 +33,7 @@ export default function useWorkspace() {
     // Project + review state
     project: review.project,
     fileTree: review.fileTree,
+    fileTreeError: review.fileTreeError,
     analysisResults: review.analysisResults,
     argumentLog: review.argumentLog,
     checklist: review.checklist,

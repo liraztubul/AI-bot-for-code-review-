@@ -52,6 +52,11 @@ export default function WorkspaceView(props) {
         Project Files
       </div>
       <div className="flex-1 overflow-y-auto p-2">
+        {props.fileTreeError && (
+          <p role="alert" className="m-2 p-3 rounded-md border border-red-500/40 bg-red-500/10 text-sm text-red-400">
+            {props.fileTreeError}
+          </p>
+        )}
         <FileExplorer tree={props.fileTree} activeFile={props.activeFile} onFileSelect={handleFileSelectOverride} />
       </div>
     </div>
