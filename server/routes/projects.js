@@ -14,6 +14,7 @@ const Project = require('../models/Project');
 const Message = require('../models/Message');
 const { protectLecturerRoute } = require('../middleware/auth');
 const { extractRequirementsText } = require('../services/requirements');
+const { parseGithubUrl } = require('../services/github');
 
 // Set up Multer for file uploads
 const uploadDir = path.join(__dirname, '..', 'uploads');  //a path for file uploads
@@ -38,6 +39,9 @@ router.post('/upload', upload.single('requirementsDoc'), async (req, res) => {
 
     if (!githubUrl) {
       return res.status(400).json({ error: 'GitHub URL is required.' });
+    }
+    if (!parseGithubUrl(githubUrl)) {
+      return res.status(400).json({ error: 'Please enter a GitHub repository link, for example https://github.com/owner/repo' });
     }
 
     let requirementsText = '';

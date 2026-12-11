@@ -23,6 +23,7 @@
 function parseGithubUrl(url) {
   try {
     const parsed = new URL(url);
+    if (!['github.com', 'www.github.com'].includes(parsed.hostname.toLowerCase())) return null;
     const parts = parsed.pathname.split('/').filter(Boolean);
     if (parts.length >= 2) {
       let branch = null;
