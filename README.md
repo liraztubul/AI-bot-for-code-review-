@@ -100,7 +100,8 @@ Fill in `.env` with your own values before starting the server:
 | `MONGODB_URI` | MongoDB connection string. |
 | `PORT` | Server port (default 5000). |
 | `CLIENT_URL` | Address(es) of the client, comma-separated, allowed by CORS (default `http://localhost:5173`). |
-| `CLERK_SECRET_KEY` | Clerk server key. Clerk's server library also reads `CLERK_PUBLISHABLE_KEY`. |
+| `CLERK_SECRET_KEY` | Clerk server key. |
+| `CLERK_PUBLISHABLE_KEY` | **Required.** Clerk publishable key (`pk_test_...`). Clerk's server library reads it; use the same value as `VITE_CLERK_PUBLISHABLE_KEY` in `client/.env`. |
 | `ADMIN_EMAIL` | First lecturer allowed into the lecturer dashboard (hidden for now). |
 | `GEMINI_API_KEY` | One Gemini API key. |
 | `GEMINI_API_KEYS` | Several Gemini keys, comma-separated, for failover. **If you use only one key, leave `GEMINI_API_KEYS` empty** and put the key in `GEMINI_API_KEY`: when `GEMINI_API_KEYS` has any value, the server uses it and ignores `GEMINI_API_KEY`, so the placeholder from `.env.example` would be used as keys. |
@@ -122,10 +123,16 @@ $env:MOCK_AI="1"; node index.js
 ```bash
 cd client
 npm install
+copy .env.example .env
 npm run dev
 ```
 
-The client reads `VITE_API_URL` (the server address, default `http://localhost:5000`) and `VITE_CLERK_PUBLISHABLE_KEY` from `client/.env`.
+Fill in `client/.env`:
+
+| Variable | What it is for |
+|----------|----------------|
+| `VITE_API_URL` | Address of the server (default `http://localhost:5000`). |
+| `VITE_CLERK_PUBLISHABLE_KEY` | Clerk publishable key (`pk_test_...`), the same value as `CLERK_PUBLISHABLE_KEY` in `server/.env`. |
 
 > Never commit the `.env` file. It is listed in `.gitignore`.
 
