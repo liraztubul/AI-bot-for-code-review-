@@ -1,13 +1,8 @@
 import { FileCode2, Check, X, AlertTriangle } from 'lucide-react';
 import { AGENT_LABELS, MAX_SCORE } from './workspaceConstants';
+import { SKIP_REASONS } from '../../utils/skippedFilesPdf';
 
 /** Small shared pieces of the two-agent review UI. */
-
-const SKIP_REASONS = {
-  size_limit: 'did not fit the size limit',
-  file_limit: 'beyond the 100-file limit',
-  download_failed: 'could not be downloaded',
-};
 
 /** Warns that some code files were NOT reviewed (meta from the review: filesIncluded, filesTotal, skippedFiles, truncated). */
 export function SkippedFilesNotice({ meta }) {

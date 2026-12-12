@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Panel, Group, Separator } from "react-resizable-panels";
 import FileExplorer from './FileExplorer';
 import CodeViewer from './CodeViewer';
@@ -7,7 +8,7 @@ import Checklist from './Checklist';
 import RequirementsCheck from './RequirementsCheck';
 import SecondReview from './SecondReview';
 import { FEATURES } from '../../features';
-import { Layout, MessageSquare, CheckSquare, FileText, Code, Folder, FileCheck } from 'lucide-react';
+import { Layout, MessageSquare, CheckSquare, FileText, Code, Folder, FileCheck, Plus } from 'lucide-react';
 
 // Right-panel tabs; hidden features stay in the code but get no tab.
 const RIGHT_PANEL_TABS = [
@@ -50,6 +51,13 @@ export default function WorkspaceView(props) {
       <div className="p-4 border-b border-border font-semibold flex items-center gap-2 shrink-0">
         <Layout className="w-4 h-4 text-blue-500" />
         Project Files
+        <Link
+          to="/"
+          className="ml-auto flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium border border-border text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          New review
+        </Link>
       </div>
       <div className="flex-1 overflow-y-auto p-2">
         {props.fileTreeError && (

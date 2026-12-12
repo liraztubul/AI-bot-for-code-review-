@@ -1,5 +1,5 @@
 import { useState, useEffect, lazy, Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Link } from 'react-router-dom';
 import { Sun, Moon } from 'lucide-react';
 import { ClerkProvider } from '@clerk/clerk-react';
 
@@ -48,7 +48,7 @@ function App() {
         <div className="h-screen w-screen overflow-hidden bg-background text-foreground flex flex-col transition-colors duration-300 print:h-auto print:overflow-visible">
           <header className="border-b border-border p-4 flex justify-between items-center bg-card shrink-0 print:hidden transition-colors duration-300">
             <h1 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-emerald-400">
-              Reviewly - Code Review Bot
+              <Link to="/">Reviewly - Code Review Bot</Link>
             </h1>
             <button 
               onClick={toggleTheme} 

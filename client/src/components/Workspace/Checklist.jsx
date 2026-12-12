@@ -109,7 +109,7 @@ export default function Checklist({ items, onToggle, analysisResults = [], argum
 
   const handleDownloadPDF = async () => {
     const { generateWorkspacePDF } = await import('../../utils/pdfGenerator');
-    generateWorkspacePDF(items, analysisResults, studentOverrides, projectName);
+    generateWorkspacePDF(items, analysisResults, studentOverrides, projectName, argumentLog);
   };
 
   const getPanelColor = (checked) => {

@@ -10,6 +10,7 @@
 import * as pdfMakeModule from 'pdfmake/build/pdfmake';
 import * as pdfFontsModule from 'pdfmake/build/vfs_fonts';
 import { INITIAL_CHECKLIST, MAX_SCORE } from '../components/Workspace/workspaceConstants';
+import { skippedFilesPdfContent } from './skippedFilesPdf';
 
 const pdfMake = pdfMakeModule.default || pdfMakeModule;
 const pdfFonts = pdfFontsModule.default || pdfFontsModule;
@@ -84,12 +85,14 @@ export const generateAuditPDF = (projectData, groupName) => {
   pdfMake.createPdf(docDefinition).download(`${groupName}-audit.pdf`);
 };
 
-export const generateWorkspacePDF = (items, analysisResults, studentOverrides, projectName) => {
+// reviewMeta: the first review's meta (files reviewed / skipped); may be missing for old results.
+export const generateWorkspacePDF = (items, analysisResults, studentOverrides, projectName, reviewMeta) => {
   const completedCount = items.filter(i => i.checked).length;
   
   const docDefinition = {
     content: [
       { text: `Two-Agent Review: ${projectName || 'Project'}`, style: 'header' },
+      ...skippedFilesPdfContent(reviewMeta),
       { text: 'Review Progress', style: 'sectionHeader', margin: [0, 15, 0, 5] },
       { text: `Items checked off: ${completedCount} / ${items.length}`, margin: [0, 0, 0, 15] },
       
