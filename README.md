@@ -107,7 +107,7 @@ Fill in `.env` with your own values before starting the server:
 | `GEMINI_MODEL` | Gemini model for the review agents and the second review. Empty means `gemini-3.5-flash-lite`. |
 | `GITHUB_TOKEN` | Optional. Raises GitHub's rate limit for reading repositories. |
 | `MOCK_AI` | Set to `1` to use built-in fake AI answers instead of Gemini (no key or quota needed; GitHub and MongoDB are still used). Leave it out for real reviews. |
-| `MAX_CODE_CHARS_PER_AGENT` | Optional. How many characters of code each agent receives (default 200000). |
+| `MAX_CODE_CHARS_PER_AGENT` | Optional. How many characters of code each agent receives (default 400000). |
 | `MAX_REVIEWS_PER_PROJECT_PER_DAY` | Optional. How many reviews (first and second together) one project may run in any 24 hours (default 10; `0` = no limit). Only one review per project can run at a time. |
 
 To start the server in mock mode from PowerShell:
@@ -150,7 +150,7 @@ node scripts/try-review.js https://github.com/user/repo --response "Tests were o
 
 ## Known limitations
 
-- **Large repositories are only partly reviewed.** Files are ordered by priority: source code first, then HTML/CSS, then `package.json`, and tests after the code they test. At most 100 files are used, and each agent receives at most 200,000 characters of code (`MAX_CODE_CHARS_PER_AGENT`). Only whole files that fit are reviewed; a file is never cut in the middle. Every code file that was not reviewed is listed in the review result and shown in a warning in the web app. Other file types (for example Markdown or C#), lock files, minified files, source maps, `.json` files other than `package.json`, and paths containing `node_modules`, `dist` or `build` are skipped. Splitting large code into parts is not built yet.
+- **Large repositories are only partly reviewed.** Files are ordered by priority: source code first, then HTML/CSS, then `package.json`, and tests after the code they test. At most 100 files are used, and each agent receives at most 400,000 characters of code (`MAX_CODE_CHARS_PER_AGENT`). Only whole files that fit are reviewed; a file is never cut in the middle. Every code file that was not reviewed is listed in the review result and shown in a warning in the web app. Other file types (for example Markdown or C#), lock files, minified files, source maps, `.json` files other than `package.json`, and paths containing `node_modules`, `dist` or `build` are skipped. Splitting large code into parts is not built yet.
 - **Only GitHub links.** Code can only be loaded from GitHub; local folder upload is not built yet.
 - **Review quality is not validated yet.** The agents' findings and scores have not been compared with reviews written by people.
 - **Gemini free-tier limits.** A real review makes several Gemini calls in a row, so it can take minutes and quickly uses up a free-tier quota. The first review and the second review each make 2 to 6 calls, so a full session can make 12 calls or more, and the second review sends the whole code again. When a key is rate-limited (429), the server stops using that key for one hour; with a single key, AI requests fail during that hour. When Gemini is overloaded (5xx), the server retries the same key up to 3 times (about 17 seconds in total) and then fails the request with 503; the next request tries again. The server also limits AI requests to 40 per 15 minutes per network address.
