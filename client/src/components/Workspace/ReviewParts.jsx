@@ -1,7 +1,31 @@
-import { FileCode2, Check, X } from 'lucide-react';
+import { FileCode2, Check, X, AlertTriangle } from 'lucide-react';
 import { AGENT_LABELS, MAX_SCORE } from './workspaceConstants';
 
 /** Small shared pieces of the two-agent review UI. */
+
+const SKIP_REASONS = {
+  size_limit: 'did not fit the size limit',
+  file_limit: 'beyond the 100-file limit',
+  download_failed: 'could not be downloaded',
+};
+
+/** Warns that some code files were NOT reviewed (meta from the review: filesIncluded, filesTotal, skippedFiles, truncated). */
+export function SkippedFilesNotice({ meta }) {
+  if (!meta?.truncated || !meta.skippedFiles?.length) return null;
+  return (
+    <div role="alert" className="p-2 rounded-md border border-amber-500/40 bg-amber-500/10 text-xs space-y-1">
+      <p className="font-semibold text-amber-400 flex items-center gap-1.5">
+        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+        Only {meta.filesIncluded} of {meta.filesTotal} code files were reviewed. These {meta.skippedFiles.length} files were NOT reviewed:
+      </p>
+      <ul className="max-h-32 overflow-y-auto pl-5 list-disc text-foreground">
+        {meta.skippedFiles.map(f => (
+          <li key={f.path}><code>{f.path}</code> <span className="text-muted-foreground">({SKIP_REASONS[f.reason] || f.reason})</span></li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 const SEVERITY_CLASSES = {
   high: 'text-red-400 bg-red-500/10 border-red-500/40',

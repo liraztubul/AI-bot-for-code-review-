@@ -106,6 +106,7 @@ export default function WorkspaceView(props) {
             items={props.checklist}
             onToggle={props.toggleChecklistCategory}
             analysisResults={props.analysisResults}
+            argumentLog={props.argumentLog}
             studentOverrides={props.studentOverrides}
             markAsNonIssue={props.markAsNonIssue}
             saveChecklistComment={props.saveChecklistComment}

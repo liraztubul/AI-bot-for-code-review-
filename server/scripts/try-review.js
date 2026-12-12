@@ -13,12 +13,13 @@
  *   --max-files <n>            files to review (default 100, same as the route)
  *   --out <file>               write the full JSON result to a file
  *
- * Without MOCK_AI=1 this makes real Gemini calls (4-6 for the review, 1-2 for the second review).
+ * Without MOCK_AI=1 this makes real Gemini calls: 2-6 for the review and another 2-6 for the
+ * second review (plus one per malformed AI answer).
  */
 const fs = require('fs');
 const { getRepoContext, fetchRepoTree } = require('../services/github');
-const { selectCodeFiles, fetchCodeFiles } = require('../services/codeFiles');
-const { runReview, buildSnippets } = require('../services/review');
+const { loadCodeFiles } = require('../services/codeFiles');
+const { runReview } = require('../services/review');
 const { normalizeReviewerInput, runSecondReview } = require('../services/secondReview');
 const { CRITERIA_NAMES } = require('../services/rubric');
 const { isMockAi } = require('../services/agents');
@@ -53,18 +54,21 @@ async function main() {
   if (!ctx) throw new Error('Invalid GitHub URL');
   console.log(`Repo: ${ctx.owner}/${ctx.repo} @ ${ctx.branch}${ctx.subpath ? ` /${ctx.subpath}` : ''}`);
 
-  const files = selectCodeFiles(await fetchRepoTree(ctx), ctx, args.maxFiles);
-  const codeFiles = await fetchCodeFiles(ctx, files);
+  const { codeFiles, skippedFiles } = await loadCodeFiles(ctx, await fetchRepoTree(ctx), args.maxFiles);
   if (!codeFiles.length) throw new Error('No reviewable code files found in this repository.');
-  console.log(`Files: ${codeFiles.length} downloaded (of ${files.length} selected)\n`);
+  console.log(`Files: ${codeFiles.length} downloaded\n`);
 
-  const { results, meta } = await runReview(codeFiles, { label: 'try-review' });
+  const { results, meta } = await runReview(codeFiles, { label: 'try-review', skippedFiles });
+  if (meta.truncated) {
+    console.log(`\nWARNING: ${meta.skippedFiles.length} of ${meta.filesTotal} code files were NOT reviewed:`);
+    for (const f of meta.skippedFiles) console.log(`  - ${f.path} (${f.reason})`);
+  }
 
   console.log(`\n${pad('Criterion', 24)} ${pad('Status', 11)} ${pad('A1', 3)} ${pad('A2', 3)} ${pad('Final', 6)} ${pad('Severity', 9)} ${pad('Findings', 9)} Rounds`);
   for (const r of results) {
     console.log(`${pad(r.category, 24)} ${pad(r.status, 11)} ${pad(r.scores.agent1, 3)} ${pad(r.scores.agent2, 3)} ${pad(r.rating, 6)} ${pad(r.severity || '-', 9)} ${pad(r.findings.length, 9)} ${r.rounds.length}`);
   }
-  console.log(`\nAgreed ${meta.agreed}/${results.length}, ${meta.rounds} rounds, ${meta.geminiCalls} Gemini calls, ${meta.codeChars} code chars per agent`);
+  console.log(`\nAgreed ${meta.agreed}/${results.length}, ${meta.rounds} rounds, ${meta.geminiCalls} Gemini calls, ~${meta.promptChars} prompt chars, ${meta.codeChars} code chars per agent`);
 
   const output = { repo: args.url, firstReview: results, argumentLog: meta, reviewerResponse: null, secondReview: null };
 
@@ -73,16 +77,18 @@ async function main() {
     const unknown = Object.keys(args.notes).filter(n => !CRITERIA_NAMES.some(c => c.toLowerCase() === n.toLowerCase()));
     if (unknown.length) console.warn(`Ignored notes for unknown criteria: ${unknown.join(', ')}`);
 
-    const snippets = buildSnippets(codeFiles, [results], new Set(CRITERIA_NAMES));
-    const second = await runSecondReview(results, input, snippets);
+    console.log('\nSecond review: the same two agents review again with your response...');
+    const second = await runSecondReview(results, input, codeFiles, { label: 'try-review second review', skippedFiles });
     output.reviewerResponse = input;
     output.secondReview = second;
 
-    console.log(`\nSecond review (overall ${second.overallRating} / 5):\n${second.summary}\n`);
+    console.log(`\n${pad('Criterion', 24)} ${pad('Rating', 7)} ${pad('Status', 11)} ${pad('Verdict', 10)} ${pad('Rounds', 7)} Input used`);
     for (const c of second.criteria) {
       const change = c.previousRating !== c.rating ? `${c.previousRating} -> ${c.rating}` : `${c.rating}`;
-      console.log(`${pad(c.category, 24)} ${pad(change, 7)} ${c.reviewerInputApplied ? 'reviewer input applied' : ''}`);
+      console.log(`${pad(c.category, 24)} ${pad(change, 7)} ${pad(c.status, 11)} ${pad(c.verdict, 10)} ${pad(c.rounds.length, 7)} ${c.reviewerInputApplied ? 'yes' : '-'}`);
     }
+    console.log(`\nSupervisor summary:\n${second.summary}`);
+    console.log(`\nSecond review: ${second.meta.rounds} rounds, ${second.meta.geminiCalls} Gemini calls, ~${second.meta.promptChars} prompt chars`);
   }
 
   if (args.out) {

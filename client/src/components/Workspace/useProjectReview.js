@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { io } from 'socket.io-client';
 import { api, API_BASE_URL } from '../../services/api';
 import { getRepoName } from '../../utils/github';
@@ -20,12 +20,14 @@ export default function useProjectReview(projectId) {
   const [project, setProject] = useState(null);
   const [fileTree, setFileTree] = useState([]);
   const [analysisResults, setAnalysisResults] = useState([]);
+  const [argumentLog, setArgumentLog] = useState(null); // first-review meta (which files were reviewed)
   const [studentOverrides, setStudentOverrides] = useState({});
   const [checklist, setChecklist] = useState(INITIAL_CHECKLIST);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [reviewerResponse, setReviewerResponse] = useState(null);
   const [secondReview, setSecondReview] = useState(null);
   const [isRunningSecondReview, setIsRunningSecondReview] = useState(false);
+  const reviewBusy = useRef(false); // blocks a double click before the state update renders
 
   // --- Initial load: file tree + project (independent so one failing is OK) ---
   useEffect(() => {
@@ -41,6 +43,7 @@ export default function useProjectReview(projectId) {
         if (cancelled || !data) return;
         setProject({ ...data, groupName: getRepoName(data.githubUrl) });
         if (data.analysisResults) setAnalysisResults(data.analysisResults);
+        setArgumentLog(data.argumentLog ?? null);
         if (data.studentOverrides) setStudentOverrides(data.studentOverrides);
         setReviewerResponse(data.reviewerResponse ?? null);
         setSecondReview(data.secondReview ?? null);
@@ -75,6 +78,7 @@ export default function useProjectReview(projectId) {
       // Keep the scorecard and requirements result live too (previously missed,
       // so an analysis run elsewhere didn't show up in an open workspace).
       if (data.analysisResults) setAnalysisResults(data.analysisResults);
+      if ('argumentLog' in data) setArgumentLog(data.argumentLog);
       // The server always sends the full project; a new first review resets these to null.
       if ('reviewerResponse' in data) setReviewerResponse(data.reviewerResponse);
       if ('secondReview' in data) setSecondReview(data.secondReview);
@@ -131,24 +135,29 @@ export default function useProjectReview(projectId) {
   }, [studentOverrides, persistOverrides]);
 
   const runAnalysis = useCallback(async () => {
-    if (!projectId) return;
+    if (!projectId || reviewBusy.current) return; // one review at a time (the server also answers 409)
+    reviewBusy.current = true;
     setIsAnalyzing(true);
     try {
-      const results = await api.analyze(projectId);
-      setAnalysisResults(results);
+      // { analysisResults, argumentLog }; older servers returned the bare array
+      const data = await api.analyze(projectId);
+      setAnalysisResults(Array.isArray(data) ? data : data.analysisResults);
+      setArgumentLog(Array.isArray(data) ? null : data.argumentLog);
       setReviewerResponse(null);
       setSecondReview(null);
     } catch (err) {
       console.error('Analysis failed:', err);
       alert(`Analysis failed: ${err.message || 'Unknown error'}`);
     } finally {
+      reviewBusy.current = false;
       setIsAnalyzing(false);
     }
   }, [projectId]);
 
   // Sends the general response + per-criterion notes; resolves true on success.
   const runSecondReview = useCallback(async (general) => {
-    if (!projectId) return false;
+    if (!projectId || reviewBusy.current) return false;
+    reviewBusy.current = true;
     const body = { general: general || '', perCriterion: buildPerCriterionInput(studentOverrides) };
     setIsRunningSecondReview(true);
     try {
@@ -161,6 +170,7 @@ export default function useProjectReview(projectId) {
       alert(`Second review failed: ${err.message || 'Unknown error'}`);
       return false;
     } finally {
+      reviewBusy.current = false;
       setIsRunningSecondReview(false);
     }
   }, [projectId, studentOverrides]);
@@ -169,6 +179,7 @@ export default function useProjectReview(projectId) {
     project,
     fileTree,
     analysisResults,
+    argumentLog,
     checklist,
     studentOverrides,
     isAnalyzing,

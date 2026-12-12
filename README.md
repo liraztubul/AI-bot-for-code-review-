@@ -52,7 +52,8 @@ Built:
 - [x] The agents argue about each criterion for up to 3 rounds; a criterion they do not agree on is marked "not agreed" and both positions and scores are kept
 - [x] A score from 1 to 5 per criterion, based on a written rubric
 - [x] Duplicate findings from the two agents are merged into one
-- [x] Reviewer response (a general text and notes per criterion) and a second review with a final summary and an overall score
+- [x] Reviewer response (a general text and notes per criterion) and a second review in which the same two agents review again, taking the response into account, and argue again with the same rules
+- [x] A final summary and an overall score built by the server from the results (not written by an AI)
 - [x] Web interface: the review per criterion with the agents' argument, the response box and the final review
 - [x] A mock mode (`MOCK_AI=1`) that works without Gemini, and a command-line script to run a review
 
@@ -61,7 +62,7 @@ Not built yet:
 - [ ] Score before and after the author's changes
 - [ ] Review of the changed code only
 - [ ] Upload of a local folder
-- [ ] Splitting very large code into parts (large repositories are cut; see [Known limitations](#known-limitations))
+- [ ] Splitting very large code into parts (large repositories are only partly reviewed; see [Known limitations](#known-limitations))
 
 The Socratic chat, the requirements check and the lecturer dashboard from the base system are still in the code but hidden from the interface.
 
@@ -107,6 +108,7 @@ Fill in `.env` with your own values before starting the server:
 | `GITHUB_TOKEN` | Optional. Raises GitHub's rate limit for reading repositories. |
 | `MOCK_AI` | Set to `1` to use built-in fake AI answers instead of Gemini (no key or quota needed; GitHub and MongoDB are still used). Leave it out for real reviews. |
 | `MAX_CODE_CHARS_PER_AGENT` | Optional. How many characters of code each agent receives (default 200000). |
+| `MAX_REVIEWS_PER_PROJECT_PER_DAY` | Optional. How many reviews (first and second together) one project may run in any 24 hours (default 10; `0` = no limit). Only one review per project can run at a time. |
 
 To start the server in mock mode from PowerShell:
 
@@ -144,11 +146,11 @@ node scripts/try-review.js https://github.com/user/repo --response "Tests were o
 | `--max-files <n>` | How many files to review (default 100, as in the web app). |
 | `--out <file>` | Writes the full result as JSON to this file. |
 
-> Without `MOCK_AI=1` the script makes real Gemini calls: usually 4 to 6 for the review (only 2 if the agents agree on everything in the first round, and one more for every malformed AI answer), plus 1 or 2 for the second review.
+> Without `MOCK_AI=1` the script makes real Gemini calls: usually 4 to 6 for the review (only 2 if the agents agree on everything in the first round), and another 2 to 6 for the second review, plus one more for every malformed AI answer. A full run with `--response` or `--note` can therefore make 12 calls or more.
 
 ## Known limitations
 
-- **Large repositories are cut.** Only the first 100 code files are used. Each agent receives at most 200,000 characters of code (`MAX_CODE_CHARS_PER_AGENT`), and anything after that is cut off, sometimes in the middle of a file. Other file types (for example Markdown or C#) and paths containing `node_modules`, `dist` or `build` are skipped. Splitting large code into parts is not built yet.
+- **Large repositories are only partly reviewed.** Files are ordered by priority: source code first, then HTML/CSS, then `package.json`, and tests after the code they test. At most 100 files are used, and each agent receives at most 200,000 characters of code (`MAX_CODE_CHARS_PER_AGENT`). Only whole files that fit are reviewed; a file is never cut in the middle. Every code file that was not reviewed is listed in the review result and shown in a warning in the web app. Other file types (for example Markdown or C#), lock files, minified files, source maps, `.json` files other than `package.json`, and paths containing `node_modules`, `dist` or `build` are skipped. Splitting large code into parts is not built yet.
 - **Only GitHub links.** Code can only be loaded from GitHub; local folder upload is not built yet.
 - **Review quality is not validated yet.** The agents' findings and scores have not been compared with reviews written by people.
-- **Gemini free-tier limits.** A real review makes several Gemini calls in a row, so it can take minutes and quickly uses up a free-tier quota. When a key is rate-limited or Gemini is unavailable, the server stops using that key for one hour; with a single key, AI requests fail during that hour. The server also limits AI requests to 40 per 15 minutes per network address.
+- **Gemini free-tier limits.** A real review makes several Gemini calls in a row, so it can take minutes and quickly uses up a free-tier quota. The first review and the second review each make 2 to 6 calls, so a full session can make 12 calls or more, and the second review sends the whole code again. When a key is rate-limited (429), the server stops using that key for one hour; with a single key, AI requests fail during that hour. When Gemini is overloaded (5xx), the server retries the same key up to 3 times (about 17 seconds in total) and then fails the request with 503; the next request tries again. The server also limits AI requests to 40 per 15 minutes per network address.
