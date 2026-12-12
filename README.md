@@ -155,6 +155,23 @@ node scripts/try-review.js https://github.com/user/repo --response "Tests were o
 
 > Without `MOCK_AI=1` the script makes real Gemini calls: usually 4 to 6 for the review (only 2 if the agents agree on everything in the first round), and another 2 to 6 for the second review, plus one more for every malformed AI answer. A full run with `--response` or `--note` can therefore make 12 calls or more.
 
+## Running the tests
+
+The tests use Node's built-in test runner. They need no keys and no `.env` file, and they do not connect to the internet, Gemini, MongoDB, GitHub or Clerk: Gemini, GitHub and the database are replaced by stubs or by `MOCK_AI`, and the server tests never read `server/.env`.
+
+```powershell
+cd server
+npm install
+npm test
+
+cd ..\client
+npm install
+npm test
+```
+
+- **Server** (`server/tests/`): the agreement rule and final rating, the second review and the evidence rules, file selection and whole-file packing, Gemini key failover, the cost guard, the `/analyze` and `/second-review` routes (on a local port), and a check that the examples and constants in `CONTRACT.md` match the code.
+- **Client** (next to the code in `client/src/`): the PDF skipped-files section, and the review components rendered to HTML (buttons disabled during a review, the skipped-files notice, the final review and the evidence labels). The render test uses `reviewUi.fixture.json`, saved server output.
+
 ## Known limitations
 
 - **Large repositories are only partly reviewed.** Files are ordered by priority: source code first, then HTML/CSS, then `package.json`, and tests after the code they test. At most 100 files are used, and each agent receives at most 400,000 characters of code (`MAX_CODE_CHARS_PER_AGENT`). Only whole files that fit are reviewed; a file is never cut in the middle. Every code file that was not reviewed is listed in the review result and shown in a warning in the web app. Other file types (for example Markdown or C#), lock files, minified files, source maps, `.json` files other than `package.json`, and paths containing `node_modules`, `dist` or `build` are skipped. Splitting large code into parts is not built yet.
