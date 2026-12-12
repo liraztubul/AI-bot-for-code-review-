@@ -19,6 +19,7 @@ import { INITIAL_CHECKLIST, buildPerCriterionInput } from './workspaceConstants'
 export default function useProjectReview(projectId) {
   const [project, setProject] = useState(null);
   const [fileTree, setFileTree] = useState([]);
+  const [fileTreeError, setFileTreeError] = useState(null); // shown in Project Files when the tree can't load
   const [analysisResults, setAnalysisResults] = useState([]);
   const [argumentLog, setArgumentLog] = useState(null); // first-review meta (which files were reviewed)
   const [studentOverrides, setStudentOverrides] = useState({});
@@ -35,8 +36,11 @@ export default function useProjectReview(projectId) {
     let cancelled = false;
 
     api.getTree(projectId)
-      .then(tree => { if (!cancelled && Array.isArray(tree)) setFileTree(tree); })
-      .catch(err => console.error('Error fetching file tree:', err));
+      .then(tree => { if (!cancelled && Array.isArray(tree)) { setFileTree(tree); setFileTreeError(null); } })
+      .catch(err => {
+        console.error('Error fetching file tree:', err);
+        if (!cancelled) setFileTreeError(err.message || 'Could not load the project files.');
+      });
 
     api.getProject(projectId)
       .then(data => {
@@ -178,6 +182,7 @@ export default function useProjectReview(projectId) {
   return {
     project,
     fileTree,
+    fileTreeError,
     analysisResults,
     argumentLog,
     checklist,
