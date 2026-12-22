@@ -138,3 +138,11 @@ test('MOCK_AI: same packing and meta, findings cite only reviewed files', async 
     assert.ok(cited.every(f => included.includes(f)));
   } finally { delete process.env.MOCK_AI; }
 });
+
+test('skip folders match whole folder names, not parts of file names', () => {
+  const tree = ['src/distance.js', 'lib/rebuild.js', 'src/node_modules_helper.js',
+    'dist/a.js', 'src/build/b.js', 'node_modules/x/index.js'].map(blob);
+  const { files } = planCodeFiles(tree, {}, 100);
+  assert.deepStrictEqual(files.map(f => f.path).sort(),
+    ['lib/rebuild.js', 'src/distance.js', 'src/node_modules_helper.js']);
+});

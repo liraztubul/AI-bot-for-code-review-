@@ -23,3 +23,14 @@ export function getRepoName(githubUrl) {
   }
   return githubUrl;
 }
+
+/**
+ * The name shown for a project: the folder name for an uploaded folder,
+ * otherwise the repository name.
+ *
+ * @param {{ source?: string, folderName?: string, githubUrl?: string }} [project]
+ * @returns {string}
+ */
+export function getProjectName(project) {
+  return project?.source === 'folder' ? project.folderName : getRepoName(project?.githubUrl);
+}

@@ -148,3 +148,31 @@ test('evidence: not agreed shows both scores, the lower-score note and the dispu
   assert.ok(html.includes('Disputed high-severity findings (the agents did not agree): Security (src/a.js:6)'));
   assert.ok(html.includes('[disputed]'));
 });
+
+const ONE_POINT_NOTE = 'the agents agreed; scores one point apart count as agreement, and the final score is the lower one.';
+const withScores = (criterion, status, agent1, agent2) => ({ ...criterion, status, scores: { agent1, agent2 }, rating: Math.min(agent1, agent2) });
+
+test('scores one point apart on an agreed criterion are explained in both reviews', async () => {
+  const { criteria } = fixture.truncation.secondReview;
+  const only = (status, a, b) => criteria.map((c, i) => (i === 0 ? withScores(c, status, a, b) : withScores(c, 'agreed', 4, 4)));
+  const both = async (list) => [
+    await renderChecklist({ analysisResults: list }),
+    await renderSecondReview(vite, { ...fixture.truncation.secondReview, criteria: list })
+  ];
+  for (const html of await both(only('agreed', 4, 5))) assert.strictEqual(html.split(ONE_POINT_NOTE).length - 1, 1);
+  for (const html of await both(only('agreed', 4, 4))) assert.ok(!html.includes(ONE_POINT_NOTE), 'equal scores need no explanation');
+  for (const html of await both(only('not_agreed', 4, 5))) assert.ok(!html.includes(ONE_POINT_NOTE), 'not agreed has its own note');
+});
+
+test('a failed review is shown on the page', async () => {
+  const html = await renderChecklist({ reviewError: 'Analysis failed: GitHub rate limit reached.' });
+  assert.match(html, /role="alert"[^>]*>Analysis failed: GitHub rate limit reached\.</);
+  assert.ok(!(await renderChecklist({ reviewError: null })).includes('role="alert"'));
+});
+
+test('no browser alert() is left in the client', () => {
+  const src = fileURLToPath(new URL('../../', import.meta.url));
+  const files = fs.readdirSync(src, { recursive: true }).filter(f => /\.jsx?$/.test(f) && !/\.test\.js$/.test(f));
+  assert.ok(files.length > 10);
+  assert.deepStrictEqual(files.filter(f => /\balert\(/.test(fs.readFileSync(src + f, 'utf8'))), []);
+});

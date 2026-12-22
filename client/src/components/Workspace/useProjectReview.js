@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { io } from 'socket.io-client';
 import { api, API_BASE_URL } from '../../services/api';
-import { getRepoName } from '../../utils/github';
+import { getProjectName } from '../../utils/github';
 import { INITIAL_CHECKLIST, buildPerCriterionInput } from './workspaceConstants';
 
 /**
@@ -28,6 +28,7 @@ export default function useProjectReview(projectId) {
   const [reviewerResponse, setReviewerResponse] = useState(null);
   const [secondReview, setSecondReview] = useState(null);
   const [isRunningSecondReview, setIsRunningSecondReview] = useState(false);
+  const [reviewError, setReviewError] = useState(null); // why the last review (first or second) failed
   const reviewBusy = useRef(false); // blocks a double click before the state update renders
 
   // --- Initial load: file tree + project (independent so one failing is OK) ---
@@ -45,7 +46,7 @@ export default function useProjectReview(projectId) {
     api.getProject(projectId)
       .then(data => {
         if (cancelled || !data) return;
-        setProject({ ...data, groupName: getRepoName(data.githubUrl) });
+        setProject({ ...data, groupName: getProjectName(data) });
         if (data.analysisResults) setAnalysisResults(data.analysisResults);
         setArgumentLog(data.argumentLog ?? null);
         if (data.studentOverrides) setStudentOverrides(data.studentOverrides);
@@ -142,6 +143,7 @@ export default function useProjectReview(projectId) {
     if (!projectId || reviewBusy.current) return; // one review at a time (the server also answers 409)
     reviewBusy.current = true;
     setIsAnalyzing(true);
+    setReviewError(null);
     try {
       // { analysisResults, argumentLog }; older servers returned the bare array
       const data = await api.analyze(projectId);
@@ -151,7 +153,7 @@ export default function useProjectReview(projectId) {
       setSecondReview(null);
     } catch (err) {
       console.error('Analysis failed:', err);
-      alert(`Analysis failed: ${err.message || 'Unknown error'}`);
+      setReviewError(`Analysis failed: ${err.message || 'Unknown error'}`);
     } finally {
       reviewBusy.current = false;
       setIsAnalyzing(false);
@@ -164,6 +166,7 @@ export default function useProjectReview(projectId) {
     reviewBusy.current = true;
     const body = { general: general || '', perCriterion: buildPerCriterionInput(studentOverrides) };
     setIsRunningSecondReview(true);
+    setReviewError(null);
     try {
       const result = await api.secondReview(projectId, body);
       setReviewerResponse({ general: body.general.trim(), perCriterion: body.perCriterion });
@@ -171,7 +174,7 @@ export default function useProjectReview(projectId) {
       return true;
     } catch (err) {
       console.error('Second review failed:', err);
-      alert(`Second review failed: ${err.message || 'Unknown error'}`);
+      setReviewError(`Second review failed: ${err.message || 'Unknown error'}`);
       return false;
     } finally {
       reviewBusy.current = false;
@@ -189,6 +192,7 @@ export default function useProjectReview(projectId) {
     studentOverrides,
     isAnalyzing,
     runAnalysis,
+    reviewError,
     reviewerResponse,
     secondReview,
     isRunningSecondReview,

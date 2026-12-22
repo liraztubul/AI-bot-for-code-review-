@@ -40,6 +40,7 @@ export default function useWorkspace() {
     studentOverrides: review.studentOverrides,
     isAnalyzing: review.isAnalyzing,
     runAnalysis: review.runAnalysis,
+    reviewError: review.reviewError,
     toggleChecklistCategory: review.toggleChecklistCategory,
     markAsNonIssue: review.markAsNonIssue,
     saveChecklistComment: review.saveChecklistComment,

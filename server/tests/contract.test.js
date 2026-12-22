@@ -13,6 +13,8 @@ const { CRITERIA_NAMES, SCORE_SCALE, SEVERITY_LEVELS } = require(S('services/rub
 const { CODE_EXTENSIONS, SKIP_DIRS } = require(S('services/codeFiles.js'));
 const { AGENTS, MAX_CODE_CHARS_PER_AGENT, checkEvidence } = require(S('services/agents.js'));
 
+// Code loading for both sources lives in services/projectSource.js; text checks look there as well.
+const projectSourceText = () => (fs.existsSync(S('services/projectSource.js')) ? fs.readFileSync(S('services/projectSource.js'), 'utf8') : '');
 const check = (label, ok, detail = '') => assert.ok(ok, detail ? `${label} -> ${detail}` : label);
 const example = (name) => { const m = doc.match(new RegExp(`<!-- example:${name} -->\\s*\`\`\`json\\n([\\s\\S]*?)\`\`\``)); if (!m) throw new Error('missing example ' + name); return JSON.parse(m[1]); };
 const keys = (o) => Object.keys(o).sort().join(',');
@@ -142,7 +144,7 @@ test('CONTRACT.md: the Project field examples match the code', async () => {
 test('CONTRACT.md: error messages, limits and constants match the code', async () => {
   const code = ['routes/analysis.js', 'routes/projects.js'].map(f => fs.readFileSync(S(f), 'utf8')).join('\n');
   const errStrings = [...doc.matchAll(/^\| [0-9][^|]*\| `([^`]+)`/gm)].map(m => m[1]).flatMap(s => s.split('` / `'));
-  const codeAll = code + fs.readFileSync(S('services/github.js'), 'utf8') + fs.readFileSync(S('services/review.js'), 'utf8');
+  const codeAll = code + fs.readFileSync(S('services/github.js'), 'utf8') + fs.readFileSync(S('services/review.js'), 'utf8') + projectSourceText();
   // "<N>" in the docs stands for the size limit, built with ${MAX_CODE_CHARS_PER_AGENT} in review.js
   // Guard messages contain times: compare them with real messages from reviewGuard (placeholders as patterns)
   const guardMod = require(S('services/reviewGuard.js'));
@@ -172,7 +174,7 @@ test('CONTRACT.md: error messages, limits and constants match the code', async (
   check('snippet constants 5 / 20 / 40000', /SNIPPET_CONTEXT_LINES = 5;/.test(rv) && /SNIPPET_LINES_WITHOUT_LINE = 20;/.test(rv) && /MAX_SNIPPET_CHARS = 40000;/.test(rv));
   const sv = fs.readFileSync(S('services/secondReview.js'), 'utf8');
   check('input limits 5000 / 2000', /MAX_GENERAL_CHARS = 5000;/.test(sv) && /MAX_PER_CRITERION_CHARS = 2000;/.test(sv));
-  check('100 files in the shared file loader', limiterText.includes('loadCodeFiles(ctx, await fetchRepoTree(ctx), 100)'));
+  check('100 files in the shared file loader', (limiterText + projectSourceText()).includes('loadCodeFiles(ctx, await fetchRepoTree(ctx), 100)'));
   check("default model 'gemini-3.5-flash-lite'", fs.readFileSync(S('services/agents.js'), 'utf8').includes("process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'"));
   check('key cooldown 1 hour', /COOLDOWN_MS = 60 \* 60 \* 1000/.test(fs.readFileSync(S('services/ai.js'), 'utf8')));
   check('mock: Performance 4/5 -> 4 and not_agreed = Security, Ethics', real['Performance'].rating === 4 && results.filter(r => r.status === 'not_agreed').map(r => r.category).sort().join() === 'Ethics and transparency,Security');

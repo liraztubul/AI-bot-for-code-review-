@@ -60,6 +60,12 @@ export const fileContentUrl = (projectId, path) =>
 export const api = {
   // --- Open (no login) endpoints ------------------------------------------
   uploadProject: (formData) => requestJson('/api/projects/upload', { method: 'POST', body: formData }),
+  // payload: { folderName, files: [{ path, content }], skippedFiles }. Sent as multipart: it can exceed the JSON limit.
+  uploadFolder: (payload) => {
+    const formData = new FormData();
+    formData.append('folder', JSON.stringify(payload));
+    return requestJson('/api/projects/upload-folder', { method: 'POST', body: formData });
+  },
   getProject: (id) => requestJson(`/api/projects/${id}`),
   updateProject: (id, data) => requestJson(`/api/projects/${id}`, { method: 'PATCH', body: data }),
   getTree: (id) => requestJson(`/api/projects/${id}/github/tree`),

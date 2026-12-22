@@ -3,6 +3,7 @@ export const SKIP_REASONS = {
   size_limit: 'did not fit the size limit',
   file_limit: 'beyond the 100-file limit',
   download_failed: 'could not be downloaded',
+  file_too_large: 'too large to upload',
 };
 
 /**

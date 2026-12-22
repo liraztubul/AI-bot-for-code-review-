@@ -1,16 +1,26 @@
 const mongoose = require('mongoose');
 
 /**
- * A review session: one student-submitted GitHub repo + the requirements doc it
+ * A review session: one student-submitted GitHub repo or local folder + the requirements doc it
  * is graded against, plus everything the review produces (AI analysis, the
  * requirements-compliance result, the lecturer/student checklist, and overrides).
  */
 const ProjectSchema = new mongoose.Schema({
+  // Where the code comes from. Older projects have no value and count as 'github'.
+  source: {
+    type: String,
+    enum: ['github', 'folder'],
+    default: 'github',
+  },
+  // Name of the uploaded folder, only for 'folder' (the code itself is in UploadedFolder).
+  folderName: {
+    type: String,
+  },
   // Repo under review. May be a deep URL (.../tree/<branch>/<subdir>) to target
   // a single folder; the GitHub service understands the branch/subpath form.
   githubUrl: {
     type: String,
-    required: true,
+    required: function () { return this.source === 'github'; },
   },
   // Original filename of the uploaded requirements document (for display only).
   // Optional: the code review bot prototype accepts a GitHub URL alone.

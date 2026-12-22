@@ -4,8 +4,8 @@
  *  - POST /:projectId/analyze            -> two-agent review over 13 criteria (services/review.js)
  *  - POST /:projectId/check-requirements -> compliance vs. the requirements doc
  *
- * Both pull the repo's code via the shared GitHub service (so branch/subpath are
- * handled identically) and call Gemini through the key-pool failover helper.
+ * Both reviews load the code via services/projectSource.js (GitHub or uploaded folder);
+ * the requirements check is GitHub-only. All call Gemini through the key-pool failover helper.
  * Both are rate limited because each call is expensive and the routes are open.
  * Mounted at /api/projects.
  */
@@ -15,7 +15,8 @@ const router = express.Router();
 const Project = require('../models/Project');
 const { executeWithFallback } = require('../services/ai');
 const { getRepoContext, fetchRepoTree } = require('../services/github');
-const { selectCodeFiles, fetchCodeFiles, loadCodeFiles } = require('../services/codeFiles');
+const { selectCodeFiles, fetchCodeFiles } = require('../services/codeFiles');
+const { loadReviewFiles } = require('../services/projectSource');
 const rateLimit = require('../middleware/rateLimit');
 const { extractRequirementsText } = require('../services/requirements');
 const { parseAiJson } = require('../services/aiJson');
@@ -46,19 +47,6 @@ async function fetchCodebaseText(ctx, files, { numbered }) {
       : content;
     return `\n--- FILE: ${path} ---\n${body}\n`;
   }).join('');
-}
-
-/**
- * Resolves the repo and downloads the code files to review (same selection for
- * the first and the second review). Returns { codeFiles, skippedFiles } or { status, error }.
- */
-async function loadReviewFiles(githubUrl) {
-  const ctx = await getRepoContext(githubUrl);
-  if (!ctx) return { status: 400, error: 'Invalid GitHub URL' };
-  // At most 100 files, in priority order; review.js then fits whole files into the size limit
-  const { codeFiles, skippedFiles } = await loadCodeFiles(ctx, await fetchRepoTree(ctx), 100);
-  if (!codeFiles.length) return { status: 400, error: 'No reviewable code files found in this repository.' };
-  return { codeFiles, skippedFiles };
 }
 
 /**
@@ -111,9 +99,9 @@ router.post('/:projectId/analyze', aiLimiter, async (req, res) => {
       return sendGuardError(res, guardErr);
     }
 
-    // 1-2. Resolve the repo and download the code files (no AI cost yet: refund on failure)
+    // 1-2. Load the code files (no AI cost yet: refund on failure)
     refund = true;
-    const loaded = await loadReviewFiles(project.githubUrl);
+    const loaded = await loadReviewFiles(project);
     if (loaded.error) return res.status(loaded.status).json({ error: loaded.error });
     const { codeFiles, skippedFiles } = loaded;
 
@@ -189,7 +177,7 @@ router.post('/:projectId/second-review', aiLimiter, async (req, res) => {
     await project.save();
 
     // The agents review the full code again (same file selection and size cap as the first review)
-    const loaded = await loadReviewFiles(project.githubUrl);
+    const loaded = await loadReviewFiles(project);
     if (loaded.error) return res.status(loaded.status).json({ error: loaded.error });
 
     refund = false;

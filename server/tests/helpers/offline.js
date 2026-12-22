@@ -8,6 +8,8 @@ process.env.DOTENV_CONFIG_QUIET = 'true';
 delete process.env.MOCK_AI;
 delete process.env.MAX_REVIEWS_PER_PROJECT_PER_DAY;
 delete process.env.MAX_CODE_CHARS_PER_AGENT;
+delete process.env.GEMINI_MODEL;
+delete process.env.GEMINI_FALLBACK_MODEL;
 process.env.GEMINI_API_KEYS = '';
 process.env.GEMINI_API_KEY = 'offline-test-key';
 

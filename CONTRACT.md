@@ -18,6 +18,18 @@ Source files: `server/routes/analysis.js`, `server/services/review.js`, `server/
 
 A project must exist before it can be reviewed. It is created by `POST /api/projects/upload` as `multipart/form-data`: `githubUrl` is required, and the `requirementsDoc` file is optional. It returns `201 { "message": "Project uploaded successfully", "projectId": "<id>" }`. Without `githubUrl` it returns `400 { "error": "GitHub URL is required." }`.
 
+**Local folder.** `POST /api/projects/upload-folder` creates a project from a folder on the reviewer's computer. It is `multipart/form-data` with one text field, `folder`, holding JSON: `{ "folderName": "my-app", "files": [{ "path": "src/app.js", "content": "..." }], "skippedFiles": [{ "path": "src/big.js", "reason": "file_too_large" }] }`. Paths are relative to the folder, with `/`. It returns `201 { "message": "Folder uploaded successfully", "projectId": "<id>" }`. The browser filters the files first and the server applies the same filter and limits again (see [section 8](#8-what-code-is-reviewed-truncation)).
+
+| Status | Body `error` | When |
+|--------|--------------|------|
+| 400 | `The folder data is missing or not valid.` | No `folder` field, invalid JSON, or a field of the wrong type. |
+| 400 | `The folder contains an invalid file path.` | A path that is empty, absolute, duplicated, also used as a folder by another file, longer than 1024 characters, more than 100 parts deep, or contains `\`, `.` or `..` parts. |
+| 400 | `No reviewable code files found in this folder.` | Nothing is left after the filter and the limits. |
+| 413 | `The folder is too large to upload.` | The `folder` field is larger than 12 MB, or lists more than 50,000 skipped files. |
+| 429 | `Too many uploads from this network. Please wait a few minutes and try again.` | More than 30 folder uploads in 15 minutes from one IP. |
+
+After that, the file endpoints, `analyze` and `second-review` work the same for both kinds of project. The file endpoints keep their `/github/` address. The hidden chat and requirements check work only with GitHub projects.
+
 `githubUrl` may point at a whole repository (`https://github.com/user/repo`) or at a folder on a branch (`https://github.com/user/repo/tree/<branch>/<folder>`).
 
 ---
@@ -233,7 +245,7 @@ Applies to `analyze` and `second-review` together (`server/services/reviewGuard.
 
 | Gemini error | What the server does |
 |--------------|----------------------|
-| 5xx (for example 503 overloaded) | Retries the **same key** up to 3 times, waiting about 2, 5 and 10 seconds, so one call can take about 17 seconds longer. Each retry is logged in one line with the attempt number, the status and the wait, never the key. If the key still fails, it is not used for **60 seconds** and the next key is tried. With a **single key** there is no cooldown: the request fails with the 503 above and the next request tries Gemini again at once. |
+| 5xx (for example 503 overloaded) | Retries the **same key** up to 3 times, waiting about 2, 5 and 10 seconds, so one call can take about 17 seconds longer. Each retry is logged in one line with the attempt number, the status and the wait, never the key. If the key still fails, it is not used for **60 seconds** and the next key is tried. When every key failed this way and `GEMINI_FALLBACK_MODEL` is set, that model is tried. If there is no fallback model, or it fails too, the request fails with the 503 above. With a **single key** there is no cooldown: the next request tries Gemini again at once. |
 | 429 or a quota message | No retry. The key is not used for **one hour** and the next key is tried. When no key is left, the request fails with 500 as described above. With a single key, AI requests fail for that hour. |
 | 403 | Same as 429: no retry, one-hour cooldown, next key. |
 | Anything else (for example 400, or 404 for an unknown model) | No retry and no other key: the request fails at once with Gemini's status and message. |
@@ -620,10 +632,11 @@ The summary lines are, in order:
 
 1. **File filter:**
    - Only files ending in `.js .jsx .ts .tsx .py .java .cpp .c .go .rb .php .html .css .json` are used. Other file types (Markdown, YAML, C#, Kotlin, …) are not reviewed at all.
-   - Any file whose path *contains* `node_modules`, `dist` or `build` anywhere is skipped. This is a text match, so a file such as `src/rebuild.js` is skipped too.
+   - Every file inside a folder named `node_modules`, `.git`, `dist` or `build`, at any depth, is skipped. Only whole folder names count, so `src/rebuild.js` is reviewed.
    - These are also skipped, ignoring letter case: lock files (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`), minified files (`*.min.js`), source maps (`*.map`), and every `.json` file except `package.json`, in any folder.
    - Files dropped by this filter are not code to review, so they are **not** listed in `skippedFiles`.
    - If the URL points at a folder, only files inside it are used.
+   - **Uploaded folders** have three more limits, applied in priority order at upload: 200 KB per file and 5 MB in total (reason `"file_too_large"`), and 300 files (reason `"file_limit"`).
 2. **Priority order** (`byPriority` in `server/services/codeFiles.js`):
    1. Source files (`.js .jsx .ts .tsx .py .java .go .rb .php .c .cpp`), then `.html` and `.css`, then `package.json`.
    2. Within each group, non-test files before test files. A test file has a `test`, `tests`, `__tests__` or `spec` folder in its path, or ends in `.test.<ext>` or `.spec.<ext>`.
@@ -641,13 +654,13 @@ The summary lines are, in order:
    |-------|---------|
    | `filesIncluded` | Files the agents received (also in `files`). |
    | `filesTotal` | `filesIncluded` + the number of `skippedFiles`. |
-   | `skippedFiles` | `[{ path, reason }]` for every code file **not** reviewed. `reason` is `"size_limit"` (with `chars`), `"file_limit"` or `"download_failed"`. Order: size-limit files first, then download failures, then file-limit files. |
+   | `skippedFiles` | `[{ path, reason }]` for every code file **not** reviewed. `reason` is `"size_limit"` (with `chars`), `"file_limit"`, `"download_failed"` or, for an uploaded folder, `"file_too_large"`. Order: size-limit files first, then download failures, then file-limit files, then the files skipped at upload. |
    | `truncated` | `true` when `skippedFiles` is not empty. |
 
    The client shows a warning listing the skipped files on the Review tab and the Final Review tab. The server log line says `<filesIncluded>/<filesTotal> files (<n> NOT reviewed)`.
 7. **Agents only see the included files.** Findings, snippets and code evidence can only refer to them.
 8. **Argument rounds**, in both reviews, receive only code snippets: 5 lines before and after each cited line, or the first 20 lines of the file when a finding has no line. Overlapping snippets are joined, and the total is at most 40,000 characters.
-9. **The second review downloads the code again** with the same selection and size limit. If the repository did not change, the same files are included and skipped.
+9. **The second review loads the code again** (from GitHub, or the stored upload) with the same selection and size limit. If the repository did not change, the same files are included and skipped.
 
 ---
 
@@ -663,6 +676,8 @@ Stored on the `Project` document and returned by `GET /api/projects/:projectId` 
 | `secondReview` | `null` | `second-review`; reset by `analyze` and at the start of `second-review` | The [second-review result](#second-review-result). |
 | `studentOverrides` | `{}` | `PATCH` | `{ [criterion]: { isNonIssue?: boolean, comment?: string } }`: the client's per-row notes and "false detection" marks. The name is kept for compatibility. |
 | `checkedChecklistIds` | `[]` | `PATCH` | Ids (1–13) of the criteria the reviewer ticked off. |
+| `source` | `"github"` | upload | `"github"` or `"folder"`. Older projects have no value and count as `github`. |
+| `folderName` | | upload | Name of the uploaded folder; only when `source` is `"folder"`. The code itself is in the separate `UploadedFolder` collection and is never part of the project document. |
 | `githubUrl`, `uploadedAt`, `createdAt`, `updatedAt` | | upload / Mongoose | |
 
 Example `argumentLog`:
@@ -712,7 +727,8 @@ Example `reviewerResponse`:
 |----------|---------|--------|
 | `MOCK_AI` | off | `MOCK_AI=1` (exactly `1`) replaces every Gemini call with built-in fake answers, so `geminiCalls` is 0 and no API key or quota is used. GitHub and MongoDB are still used, so a real `githubUrl` is still needed. The response shapes are identical to real ones. File selection and the size limit run before the agents, so `filesIncluded`, `filesTotal`, `skippedFiles` and `truncated` are the same as in a real run, and fake findings only cite files that were included. Fake texts start with `[mock agent1]` or `[mock agent2]`. Both fake reviews are deterministic.<br>**First review:** shows every case. *Bugs and errors* and *Performance* agree in round 1 (Performance with scores 4 and 5, giving 4); *Error handling* agrees after a concession; *Implementation* agrees in round 3; *Security* and *Ethics and transparency* end `not_agreed`; *Readability* shows merged findings.<br>**Second review:** each agent starts from its own first-review score and findings. For a criterion with a per-criterion note, each agent lowers its findings by one severity level and raises its score by 1, so the fake *Security* goes from `not_agreed` to agreed when it gets a note. Low findings are dropped with code evidence (the line the finding points to), so the drop is accepted. A low finding without a file has no evidence, so the server keeps it (`keptWithoutEvidence`), as with the fake *Readability* linter finding. A criterion that was `not_agreed` and got no note stays `not_agreed` for all 3 rounds: the Skeptic rejects the Strict Reviewer's findings with code evidence, and the final rating is the lower score. The general response alone changes nothing in the fake answers. |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | The Gemini model used by both agents, in the first and the second review. An empty value uses the default. It does **not** affect the hidden chat and requirements-check features, which still use `gemini-2.5-flash`. |
+| `GEMINI_FALLBACK_MODEL` | none | A second Gemini model for both agents, tried once per key only after the main model stayed overloaded (5xx) through all retries. A server log line says when it is used. If it fails too, the request fails with the 503 of section 3. |
 | `MAX_CODE_CHARS_PER_AGENT` | `400000` | The size limit of section 8. Only whole files that fit are reviewed; the others are listed in `skippedFiles`. |
 | `MAX_REVIEWS_PER_PROJECT_PER_DAY` | `10` | Reviews (first and second together) per project in any 24 hours; `0` = no limit; empty or invalid = 10. See [Cost guard](#cost-guard). Read on every request, so it applies to the next review, but the counts are kept in memory and reset on restart. |
 
-`GEMINI_MODEL` and `MAX_CODE_CHARS_PER_AGENT` are read once, when the server starts; `MOCK_AI` is checked on every AI call. Restart the server after changing any of them.
+`GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` and `MAX_CODE_CHARS_PER_AGENT` are read once, when the server starts; `MOCK_AI` is checked on every AI call. Restart the server after changing any of them.

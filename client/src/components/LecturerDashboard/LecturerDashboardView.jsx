@@ -3,6 +3,7 @@ import { Activity, Users, CheckCircle, Loader2, Trash2, UserPlus, LogOut } from 
 import { useClerk } from '@clerk/clerk-react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
+import ErrorMessage from '../ErrorMessage';
 
 /**
  * Dashboard view: summary stats, a grid of project cards (progress, status,
@@ -12,6 +13,7 @@ import { Link } from 'react-router-dom';
  */
 export default function LecturerDashboardView({ sessions, isLoading, deleteProject, inviteLecturer }) {
   const [reportSession, setReportSession] = React.useState(null);
+  const [inviteResult, setInviteResult] = React.useState(null); // { success, message } or { success, error }
   const { signOut } = useClerk();
 
   if (isLoading) {
@@ -32,12 +34,7 @@ export default function LecturerDashboardView({ sessions, isLoading, deleteProje
   const handleInvite = async () => {
     const email = window.prompt("Enter the email address of the lecturer you want to invite:");
     if (email && inviteLecturer) {
-      const result = await inviteLecturer(email);
-      if (result.success) {
-        alert(result.message);
-      } else {
-        alert(result.error);
-      }
+      setInviteResult(await inviteLecturer(email));
     }
   };
 
@@ -84,6 +81,11 @@ export default function LecturerDashboardView({ sessions, isLoading, deleteProje
           </button>
         </div>
       </div>
+
+      <ErrorMessage message={inviteResult?.error} className="mb-6" />
+      {inviteResult?.success && (
+        <p role="status" className="mb-6 p-3 rounded-md border border-emerald-500/40 bg-emerald-500/10 text-sm text-emerald-500">{inviteResult.message}</p>
+      )}
 
       <div className="grid gap-6 grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 print:hidden">
         {sessions.map((session, idx) => (
