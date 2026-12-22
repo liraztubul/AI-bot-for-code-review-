@@ -3,7 +3,8 @@ import { CheckCircle2, Circle, Play, Loader2, FileCode2, Save } from 'lucide-rea
 import { motion } from 'framer-motion';
 import confettiModule from 'canvas-confetti';
 import { MAX_SCORE, AGENT_LABELS, buildPerCriterionInput } from './workspaceConstants';
-import { ScoreBadge, StatusBadge, SeverityBadge, FindingItem, SkippedFilesNotice } from './ReviewParts';
+import { ScoreBadge, StatusBadge, SeverityBadge, FindingItem, SkippedFilesNotice, ScoreGapNote } from './ReviewParts';
+import ErrorMessage from '../ErrorMessage';
 import ArgumentRounds from './ArgumentRounds';
 import ReviewerResponse from './ReviewerResponse';
 
@@ -72,7 +73,7 @@ const ChecklistComment = ({ initialValue, onSave }) => {
  *
  * Presentational: all state/actions come from props (the useProjectReview hook).
  */
-export default function Checklist({ items, onToggle, analysisResults = [], argumentLog = null, studentOverrides = {}, markAsNonIssue, saveChecklistComment, isAnalyzing, runAnalysis, onFileSelect, projectName, reviewerResponse, isRunningSecondReview, onSubmitResponse }) {
+export default function Checklist({ items, onToggle, analysisResults = [], argumentLog = null, studentOverrides = {}, markAsNonIssue, saveChecklistComment, isAnalyzing, runAnalysis, reviewError, onFileSelect, projectName, reviewerResponse, isRunningSecondReview, onSubmitResponse }) {
   const completedCount = items.filter(i => i.checked).length;
   const progress = (completedCount / items.length) * 100;
   const hasTwoAgentReview = analysisResults?.length > 0 && analysisResults.every(r => r.status);
@@ -132,6 +133,7 @@ export default function Checklist({ items, onToggle, analysisResults = [], argum
             {isAnalyzing ? 'Agents reviewing...' : (analysisResults?.length > 0 ? 'Re-run Review' : 'Run Two-Agent Review')}
           </button>
         </div>
+        <ErrorMessage message={reviewError} className="mb-3" />
         {isAnalyzing && (
           <p className="text-xs text-muted-foreground mb-3">Two agents review the code and then argue (up to 3 rounds). This can take a few minutes.</p>
         )}
@@ -199,6 +201,7 @@ export default function Checklist({ items, onToggle, analysisResults = [], argum
                     <p className="text-[11px] text-muted-foreground">
                       {AGENT_LABELS.agent1}: {result.scores.agent1} / {MAX_SCORE} · {AGENT_LABELS.agent2}: {result.scores.agent2} / {MAX_SCORE}
                       {result.status === 'not_agreed' && ' — the agents did not agree; both positions are kept and the final score is the lower one.'}
+                      <ScoreGapNote status={result.status} scores={result.scores} />
                     </p>
                   )}
                   <p className="text-xs text-muted-foreground leading-relaxed whitespace-pre-line">

@@ -22,6 +22,12 @@ export function SkippedFilesNotice({ meta }) {
   );
 }
 
+/** Explains an "Agreed" criterion whose two scores differ (the server accepts a one-point difference). */
+export function ScoreGapNote({ status, scores }) {
+  if (status !== 'agreed' || !scores || scores.agent1 === scores.agent2) return null;
+  return ' — the agents agreed; scores one point apart count as agreement, and the final score is the lower one.';
+}
+
 const SEVERITY_CLASSES = {
   high: 'text-red-400 bg-red-500/10 border-red-500/40',
   medium: 'text-amber-400 bg-amber-500/10 border-amber-500/40',

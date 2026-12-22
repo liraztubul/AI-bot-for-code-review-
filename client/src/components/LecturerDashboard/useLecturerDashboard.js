@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import { useAuth } from '@clerk/clerk-react';
 import { api, API_BASE_URL } from '../../services/api';
-import { getRepoName } from '../../utils/github';
+import { getProjectName } from '../../utils/github';
 
 /**
  * Powers the lecturer dashboard: loads every project (authenticated with the
@@ -36,7 +36,7 @@ export default function useLecturerDashboard() {
 
         return {
           id: project._id,
-          groupName: getRepoName(project.githubUrl),
+          groupName: getProjectName(project),
           reviewer: 'Anonymous Student',
           progress,
           active: progress < 100,

@@ -48,6 +48,7 @@ Work in progress. This repository started from a basic code review system and is
 Built:
 
 - [x] Load code from a GitHub link (a whole repository or one folder on a branch)
+- [x] Upload of a local project folder, filtered in the browser before anything is sent
 - [x] Two AI agents review the code against the 13 criteria; every finding has a file, a line and a severity
 - [x] The agents argue about each criterion for up to 3 rounds; a criterion they do not agree on is marked "not agreed" and both positions and scores are kept
 - [x] A score from 1 to 5 per criterion, based on a written rubric
@@ -61,7 +62,6 @@ Not built yet:
 
 - [ ] Score before and after the author's changes
 - [ ] Review of the changed code only
-- [ ] Upload of a local folder
 - [ ] Splitting very large code into parts (large repositories are only partly reviewed; see [Known limitations](#known-limitations))
 
 The Socratic chat, the requirements check and the lecturer dashboard from the base system are still in the code but hidden from the interface.
@@ -90,10 +90,10 @@ This is the stack of the base system and it may change as the project develops.
 cd server
 npm install
 copy .env.example .env
-node index.js
+npm start
 ```
 
-Fill in `.env` with your own values before starting the server:
+Fill in `.env` with your own values before running `npm start` (it runs `node index.js`):
 
 | Variable | What it is for |
 |----------|----------------|
@@ -106,6 +106,7 @@ Fill in `.env` with your own values before starting the server:
 | `GEMINI_API_KEY` | One Gemini API key. |
 | `GEMINI_API_KEYS` | Several Gemini keys, comma-separated, for failover. **If you use only one key, leave `GEMINI_API_KEYS` empty** and put the key in `GEMINI_API_KEY`: when `GEMINI_API_KEYS` has any value, the server uses it and ignores `GEMINI_API_KEY`, so the placeholder from `.env.example` would be used as keys. |
 | `GEMINI_MODEL` | Gemini model for the review agents and the second review. Empty means `gemini-3.5-flash-lite`. |
+| `GEMINI_FALLBACK_MODEL` | Optional. Another Gemini model, used only when the main model stays overloaded (5xx, usually 503) after the retries. Empty means no fallback. |
 | `GITHUB_TOKEN` | Optional. Raises GitHub's rate limit for reading repositories. |
 | `MOCK_AI` | Set to `1` to use built-in fake AI answers instead of Gemini (no key or quota needed; GitHub and MongoDB are still used). Leave it out for real reviews. |
 | `MAX_CODE_CHARS_PER_AGENT` | Optional. How many characters of code each agent receives (default 400000). |
@@ -115,7 +116,7 @@ To start the server in mock mode from PowerShell:
 
 ```powershell
 cd server
-$env:MOCK_AI="1"; node index.js
+$env:MOCK_AI="1"; npm start
 ```
 
 **Client**
@@ -135,6 +136,15 @@ Fill in `client/.env`:
 | `VITE_CLERK_PUBLISHABLE_KEY` | Clerk publishable key (`pk_test_...`), the same value as `CLERK_PUBLISHABLE_KEY` in `server/.env`. |
 
 > Never commit the `.env` file. It is listed in `.gitignore`.
+
+## Reviewing a local folder
+
+On the start screen choose **Local folder** and pick the project folder. The browser filters the files before anything is sent:
+
+- Only code files are sent. Whole folders named `node_modules`, `.git`, `dist` or `build` are skipped, and so are lock files, minified files, source maps and `.json` files other than `package.json`.
+- Limits: 200 KB per file, 300 files, and 5 MB in total. Code files over a limit are listed before you start and again in the review result.
+
+The server checks the same rules again. The uploaded code is stored in MongoDB, separately from the review, until the project is deleted. The folder on your computer is never changed.
 
 ## Try a review from the command line
 
@@ -169,12 +179,12 @@ npm install
 npm test
 ```
 
-- **Server** (`server/tests/`): the agreement rule and final rating, the second review and the evidence rules, file selection and whole-file packing, Gemini key failover, the cost guard, the `/analyze` and `/second-review` routes (on a local port), and a check that the examples and constants in `CONTRACT.md` match the code.
-- **Client** (next to the code in `client/src/`): the PDF skipped-files section, and the review components rendered to HTML (buttons disabled during a review, the skipped-files notice, the final review and the evidence labels). The render test uses `reviewUi.fixture.json`, saved server output.
+- **Server** (`server/tests/`): the agreement rule and final rating, the second review and the evidence rules, file selection and whole-file packing, folder upload, Gemini key and model failover, the cost guard, the `/analyze` and `/second-review` routes (on a local port), and a check that the examples and constants in `CONTRACT.md` match the code.
+- **Client** (next to the code in `client/src/`): the folder filter and the start screen, the PDF skipped-files section, and the review components rendered to HTML (buttons disabled during a review, the skipped-files notice, the final review and the evidence labels). The render test uses `reviewUi.fixture.json`, saved server output.
 
 ## Known limitations
 
-- **Large repositories are only partly reviewed.** Files are ordered by priority: source code first, then HTML/CSS, then `package.json`, and tests after the code they test. At most 100 files are used, and each agent receives at most 400,000 characters of code (`MAX_CODE_CHARS_PER_AGENT`). Only whole files that fit are reviewed; a file is never cut in the middle. Every code file that was not reviewed is listed in the review result and shown in a warning in the web app. Other file types (for example Markdown or C#), lock files, minified files, source maps, `.json` files other than `package.json`, and paths containing `node_modules`, `dist` or `build` are skipped. Splitting large code into parts is not built yet.
-- **Only GitHub links.** Code can only be loaded from GitHub; local folder upload is not built yet.
+- **Large repositories are only partly reviewed.** Files are ordered by priority: source code first, then HTML/CSS, then `package.json`, and tests after the code they test. At most 100 files are used, and each agent receives at most 400,000 characters of code (`MAX_CODE_CHARS_PER_AGENT`). Only whole files that fit are reviewed; a file is never cut in the middle. Every code file that was not reviewed is listed in the review result and shown in a warning in the web app. Other file types (for example Markdown or C#), lock files, minified files, source maps, `.json` files other than `package.json`, and everything inside folders named `node_modules`, `.git`, `dist` or `build` are skipped. Splitting large code into parts is not built yet.
+- **Uploaded folders are a snapshot.** After the code changes, upload the folder again. The hidden chat and requirements check work only with GitHub projects.
 - **Review quality is not validated yet.** The agents' findings and scores have not been compared with reviews written by people.
-- **Gemini free-tier limits.** A real review makes several Gemini calls in a row, so it can take minutes and quickly uses up a free-tier quota. The first review and the second review each make 2 to 6 calls, so a full session can make 12 calls or more, and the second review sends the whole code again. When a key is rate-limited (429), the server stops using that key for one hour; with a single key, AI requests fail during that hour. When Gemini is overloaded (5xx), the server retries the same key up to 3 times (about 17 seconds in total) and then fails the request with 503; the next request tries again. The server also limits AI requests to 40 per 15 minutes per network address.
+- **Gemini free-tier limits.** A real review makes several Gemini calls in a row, so it can take minutes and quickly uses up a free-tier quota. The first review and the second review each make 2 to 6 calls, so a full session can make 12 calls or more, and the second review sends the whole code again. When a key is rate-limited (429), the server stops using that key for one hour; with a single key, AI requests fail during that hour. When Gemini is overloaded (5xx), the server retries the same key up to 3 times (about 17 seconds in total) and then, if `GEMINI_FALLBACK_MODEL` is set, tries that model; otherwise it fails the request with 503. The next request tries the main model again. The server also limits AI requests to 40 per 15 minutes per network address.

@@ -1,6 +1,6 @@
 import { ArrowRight, Loader2 } from 'lucide-react';
 import { MAX_SCORE, AGENT_LABELS } from './workspaceConstants';
-import { ScoreBadge, StatusBadge, SeverityBadge, CodeLink, SkippedFilesNotice } from './ReviewParts';
+import { ScoreBadge, StatusBadge, SeverityBadge, CodeLink, SkippedFilesNotice, ScoreGapNote } from './ReviewParts';
 import ArgumentRounds from './ArgumentRounds';
 
 // verdict is computed by the server from the rating change (or "not_agreed").
@@ -86,6 +86,7 @@ export default function SecondReview({ secondReview, reviewerResponse, isRunning
                 <p className="text-[11px] text-muted-foreground">
                   {AGENT_LABELS.agent1}: {c.scores.agent1} / {MAX_SCORE} · {AGENT_LABELS.agent2}: {c.scores.agent2} / {MAX_SCORE}
                   {c.status === 'not_agreed' && ' — the agents did not agree; the final score is the lower one.'}
+                  <ScoreGapNote status={c.status} scores={c.scores} />
                 </p>
               )}
               {c.reasoning && <p className="text-xs text-muted-foreground leading-relaxed whitespace-pre-line">{c.reasoning}</p>}

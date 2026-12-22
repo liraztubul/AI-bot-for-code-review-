@@ -14,7 +14,7 @@ const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
 /**
  * App shell: wraps everything in Clerk auth + the router, renders the persistent
  * header (title + theme toggle), and defines the routes:
- *   /                      start a review (GitHub URL)
+ *   /                      start a review (GitHub link or local folder)
  *   /upload                same form (old link)
  *   /workspace/:projectId  the review workspace
  *   /login, /dashboard     login + lecturer dashboard: hidden in the code review bot

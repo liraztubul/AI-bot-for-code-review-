@@ -12,9 +12,12 @@ const path = require('path');
 const fs = require('fs');
 const Project = require('../models/Project');
 const Message = require('../models/Message');
+const UploadedFolder = require('../models/UploadedFolder');
 const { protectLecturerRoute } = require('../middleware/auth');
 const { extractRequirementsText } = require('../services/requirements');
 const { parseGithubUrl } = require('../services/github');
+const { validateFolderUpload } = require('../services/projectSource');
+const rateLimit = require('../middleware/rateLimit');
 
 // Set up Multer for file uploads
 const uploadDir = path.join(__dirname, '..', 'uploads');  //a path for file uploads
@@ -78,6 +81,59 @@ router.post('/upload', upload.single('requirementsDoc'), async (req, res) => {
   }
 });
 
+// The folder arrives as one text field (the global JSON parser stops at 100 KB)
+const folderForm = multer({ limits: { fieldSize: 12 * 1024 * 1024, fields: 1 } }).none();
+
+function readFolderForm(req, res, next) {
+  folderForm(req, res, (err) => {
+    if (!err) return next();
+    if (err.code === 'LIMIT_FIELD_VALUE') return res.status(413).json({ error: 'The folder is too large to upload.' });
+    const { status, error } = validateFolderUpload(); // any other multipart problem: "missing or not valid"
+    res.status(status).json({ error });
+  });
+}
+
+const folderLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 30,
+  message: 'Too many uploads from this network. Please wait a few minutes and try again.'
+});
+
+// API Endpoint to create a project from a local folder
+router.post('/upload-folder', folderLimiter, readFolderForm, async (req, res) => {
+  try {
+    let payload;
+    try {
+      payload = JSON.parse(req.body?.folder);
+    } catch {
+      // not logged (it holds code); validateFolderUpload rejects the missing payload
+    }
+    const folder = validateFolderUpload(payload);
+    if (folder.error) return res.status(folder.status).json({ error: folder.error });
+
+    const savedProject = await new Project({ source: 'folder', folderName: folder.folderName }).save();
+    try {
+      await UploadedFolder.create({ projectId: savedProject._id, files: folder.files, skippedFiles: folder.skippedFiles });
+    } catch (saveErr) {
+      await Project.findByIdAndDelete(savedProject._id); // no project without its code
+      throw saveErr;
+    }
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to('lecturers').emit('projectCreated', savedProject);
+    }
+
+    res.status(201).json({
+      message: 'Folder uploaded successfully',
+      projectId: savedProject._id,
+    });
+  } catch (error) {
+    console.error('Error uploading folder:', error.message);
+    res.status(500).json({ error: 'Failed to upload project' });
+  }
+});
+
 // API Endpoint to get all projects
 router.get('/', protectLecturerRoute, async (req, res) => {
   try {
@@ -109,6 +165,8 @@ router.delete('/:projectId', protectLecturerRoute, async (req, res) => {
 
     // Delete associated messages
     await Message.deleteMany({ projectId: req.params.projectId });
+    // Delete the uploaded code (folder projects)
+    await UploadedFolder.deleteMany({ projectId: req.params.projectId });
     // Delete the project
     await Project.findByIdAndDelete(req.params.projectId);
 

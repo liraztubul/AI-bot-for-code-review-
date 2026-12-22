@@ -125,6 +125,7 @@ export default function WorkspaceView(props) {
             saveChecklistComment={props.saveChecklistComment}
             isAnalyzing={props.isAnalyzing}
             runAnalysis={props.runAnalysis}
+            reviewError={props.reviewError}
             onFileSelect={handleFileSelectOverride}
             projectName={props.project?.groupName || props.project?.name || props.projectId}
             reviewerResponse={props.reviewerResponse}
