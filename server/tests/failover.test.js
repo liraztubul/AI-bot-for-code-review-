@@ -188,3 +188,70 @@ test('no key appears in any log line', async () => {
   assert.ok(logs.length > 0);
   assert.ok(!logs.some(l => l.includes(KEY_A) || l.includes(KEY_B)));
 });
+
+// Fallback model: the stub fails per model name ("busy" always answers `status`, "backup" answers `backup`).
+async function withModels(ai, { status = 503, backup = 'ok', fallbackModel = 'backup' } = {}) {
+  const used = [];
+  const result = await ai.executeWithFallback(async (genAI, model = 'busy') => {
+    used.push(`${genAI.apiKey}:${model}`);
+    const step = model === 'busy' ? status : backup;
+    if (step === 'ok') return `ok from ${model}`;
+    throw new GoogleGenerativeAIFetchError(`[${step} ${TEXT[step]}] stub`, step, TEXT[step]);
+  }, { fallbackModel }).catch(e => e);
+  return { result, used };
+}
+
+test('fallback model: used only after the main model stayed overloaded', async () => {
+  const { result, used } = await withModels(freshAi([KEY_A]));
+  assert.strictEqual(result, 'ok from backup');
+  assert.deepStrictEqual(used, [...Array(4).fill(`${KEY_A}:busy`), `${KEY_A}:backup`]);
+  assert.ok(logs.some(l => l.includes('fallback model backup')));
+});
+
+test('fallback model: works with several keys, also while they cool down after 5xx', async () => {
+  const ai = freshAi([KEY_A, KEY_B]);
+  assert.strictEqual((await withModels(ai)).result, 'ok from backup');
+  const next = await withModels(ai);
+  assert.strictEqual(next.result, 'ok from backup');
+  assert.deepStrictEqual(next.used, [`${KEY_A}:backup`]);
+});
+
+test('fallback model: not used for 429 or 400, or when none is set', async () => {
+  for (const status of [429, 400]) {
+    const { used } = await withModels(freshAi([KEY_A]), { status });
+    assert.deepStrictEqual(used, [`${KEY_A}:busy`]);
+  }
+  const { result, used } = await withModels(freshAi([KEY_A]), { fallbackModel: null });
+  assert.strictEqual(result.status, 503);
+  assert.strictEqual(used.length, 4);
+});
+
+test('fallback model: when it fails too, the 503 is reported and no key is locked by it', async () => {
+  const ai = freshAi([KEY_A]);
+  const { result } = await withModels(ai, { backup: 429 });
+  assert.strictEqual(httpOf(result).status, 503);
+  assert.strictEqual(ai.keyPool[0].exhaustedUntil, 0);
+});
+
+test('GEMINI_FALLBACK_MODEL reaches the review agents', async () => {
+  const { stubbed, restore } = (() => {
+    const models = [];
+    const saved = GoogleGenerativeAI.prototype.getGenerativeModel;
+    GoogleGenerativeAI.prototype.getGenerativeModel = ({ model }) => {
+      models.push(model);
+      return { generateContent: async () => { throw new GoogleGenerativeAIFetchError('[503 Service Unavailable] stub', 503, 'x'); } };
+    };
+    return { stubbed: models, restore: () => { GoogleGenerativeAI.prototype.getGenerativeModel = saved; } };
+  })();
+  process.env.GEMINI_FALLBACK_MODEL = 'backup-model';
+  try {
+    freshAi([KEY_A]);
+    const { runAgent, AGENTS } = require(S('services/agents.js'));
+    await runAgent(AGENTS.agent1, '--- FILE: a.js ---\n1 | x').catch(e => e);
+    assert.ok(stubbed.includes('gemini-3.5-flash-lite') && stubbed.includes('backup-model'));
+  } finally { restore(); delete process.env.GEMINI_FALLBACK_MODEL; }
+});
+
+test('npm start runs the server', () => {
+  assert.strictEqual(require(S('package.json')).scripts.start, 'node index.js');
+});

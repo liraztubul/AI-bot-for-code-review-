@@ -11,6 +11,8 @@ require('dotenv').config();
  *   still fails it gets a short cooldown (only when there are other keys) and the
  *   next key is tried. A single key is never locked by a 5xx.
  * - Anything else (bad request, unknown model) fails fast.
+ * - Optional fallback model: when Gemini stays overloaded on every key, the call is
+ *   tried once more with another model (see executeWithFallback).
  */
 
 // Accept either a comma-separated list (preferred) or a single key.
@@ -51,6 +53,7 @@ function overloadError(lastError) {
     ? `Gemini is overloaded (503) and did not recover after ${RETRY_DELAYS_MS.length} retries. Last error: ${lastError.message}`
     : 'Gemini is overloaded (503): every API key is in a short cooldown after server errors.');
   err.status = 503;
+  err.overloaded = true;
   return err;
 }
 
@@ -60,10 +63,41 @@ function overloadError(lastError) {
  * when Gemini stayed overloaded, or an "exhausted" error when every key is on a
  * rate-limit cooldown.
  *
- * @param {(genAI: GoogleGenerativeAI) => Promise<T>} actionFn
+ * With `fallbackModel`, a lasting overload is followed by `actionFn(genAI, fallbackModel)`.
+ * If that fails too, the original 503 is thrown.
+ *
+ * @param {(genAI: GoogleGenerativeAI, model?: string) => Promise<T>} actionFn
+ * @param {{ fallbackModel?: string|null }} [options]
  * @returns {Promise<T>}
  */
-async function executeWithFallback(actionFn) {
+async function executeWithFallback(actionFn, { fallbackModel = null } = {}) {
+  try {
+    return await runOnKeys(actionFn);
+  } catch (overload) {
+    if (!fallbackModel || !overload.overloaded) throw overload;
+    console.warn(`Gemini is overloaded: trying the fallback model ${fallbackModel}`);
+    return runFallbackModel(actionFn, fallbackModel, overload);
+  }
+}
+
+/**
+ * One attempt per key with the fallback model. Keys cooling down after 5xx are used, because
+ * the overload is of the main model; failures here set no cooldown, so they never block it.
+ */
+async function runFallbackModel(actionFn, fallbackModel, overload) {
+  for (const [i, { key, exhaustedUntil, reason }] of keyPool.entries()) {
+    if (exhaustedUntil > Date.now() && reason !== 'server') continue;
+    try {
+      return await actionFn(new GoogleGenerativeAI(key), fallbackModel);
+    } catch (err) {
+      console.warn(`Fallback model ${fallbackModel} failed with key ${i + 1}/${keyPool.length}: ${err.message}`);
+    }
+  }
+  throw overload;
+}
+
+/** The main model on the key pool: retries, cooldowns and key failover. */
+async function runOnKeys(actionFn) {
   let lastError = null;
   let overloaded = false; // a key failed (or is cooling down) because of 5xx
 

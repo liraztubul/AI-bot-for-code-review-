@@ -15,6 +15,8 @@ const { parseAiJson } = require('./aiJson');
 const { CRITERIA, CRITERIA_NAMES, SEVERITY_LEVELS, normalizeCriterionName, rubricText } = require('./rubric');
 
 const MODEL_NAME = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+// Optional second model for the times Google keeps answering 5xx for the main one.
+const FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || null;
 const MAX_CODE_CHARS_PER_AGENT = parseInt(process.env.MAX_CODE_CHARS_PER_AGENT, 10) || 400000;
 
 const isMockAi = () => process.env.MOCK_AI === '1';
@@ -332,15 +334,15 @@ function normalizeOutput(parsed, agent, previousFindings, reviewContext = null, 
 }
 
 async function callGemini(agent, prompt) {
-  return executeWithFallback(async (genAI) => {
+  return executeWithFallback(async (genAI, modelName = MODEL_NAME) => {
     const model = genAI.getGenerativeModel({
-      model: MODEL_NAME,
+      model: modelName,
       systemInstruction: agent.systemInstruction,
       generationConfig: { temperature: agent.temperature, responseMimeType: 'application/json' }
     });
     const result = await model.generateContent(prompt);
     return result.response.text();
-  });
+  }, { fallbackModel: FALLBACK_MODEL });
 }
 
 // ---- Mock mode -------------------------------------------------------------
