@@ -6,7 +6,7 @@ const { toRawUrl, githubFetch } = require('./github');
 
 // File types worth sending to the model, and directories never worth sending.
 const CODE_EXTENSIONS = ['.js', '.jsx', '.ts', '.tsx', '.py', '.java', '.cpp', '.c', '.go', '.rb', '.php', '.html', '.css', '.json'];
-const SKIP_DIRS = ['node_modules', 'dist', 'build'];
+const SKIP_DIRS = ['node_modules', '.git', 'dist', 'build'];
 
 // Generated or data files that are not worth reviewing (only package.json is kept among .json files).
 const LOCK_FILES = ['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml'];
@@ -49,7 +49,7 @@ function planCodeFiles(flatTree, ctx, limit) {
   let files = flatTree.filter(item =>
     item.type === 'blob' &&
     CODE_EXTENSIONS.some(ext => item.path.endsWith(ext)) &&
-    !SKIP_DIRS.some(dir => item.path.includes(dir)) &&
+    !item.path.split('/').slice(0, -1).some(dir => SKIP_DIRS.includes(dir)) &&
     !isExcludedFile(item.path)
   );
 
